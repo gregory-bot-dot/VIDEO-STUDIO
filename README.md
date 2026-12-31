@@ -32,3 +32,7 @@ Le projet est statique : ouvre `index.html` depuis un hébergement HTTPS (GitHub
 3. Ajouter le moteur de rendu et l'export.
 4. Ajouter narration et sous-titres synchronisés.
 5. Connecter Storylab, ANGUS et AI Hub après validation des contrats d'intégration.
+
+## V1.1 — liaison avec Storylab
+
+Depuis les plans de Storylab, **Envoyer vers Video Studio** prépare un dossier local (IndexedDB, même origine GitHub Pages). Dans Video Studio, **Importer le dossier** conserve l'ancien brouillon avant d'ouvrir le nouveau. Les plans, durées, narration, sous-titres, direction artistique et médias disponibles sont transférés sans appel IA, sans clé et sans serveur supplémentaire. Les clips et les voix enregistrées sont stockés pour la prochaine étape de montage ; seules les illustrations et les textes sont actuellement prévisualisés. Les images distantes peuvent expirer, et les plans dont les médias sont introuvables restent éditables. Les deux applications doivent être ouvertes dans le même navigateur et sur la même origine HTTPS.
