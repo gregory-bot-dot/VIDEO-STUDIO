@@ -7,8 +7,59 @@ const DEFAULT_SCENES=[
 const DB_NAME="video-studio-local",STORE="scene-images";
 let scenes=[],selectedIndex=0,imageUrls=new Map(),editingIndex=-1,projectSource=null,renderGeneration=0;
 const $=id=>document.getElementById(id);
-function openDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-async function imageDb(action,id,blob){const db=await openDb();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,action==="put"||action==="delete"?"readwrite":"readonly"),store=tx.objectStore(STORE);if(action==="put")store.put(blob,id);else if(action==="delete")store.delete(id);else{const r=store.get(id);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);}tx.oncomplete=()=>{db.close();if(action!=="get")resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});}
+function openDb(){
+  return new Promise((resolve,reject)=>{
+    const r=indexedDB.open(DB_NAME,1);
+    r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE);};
+    r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>db.close();resolve(db);};
+    r.onerror=()=>reject(r.error||Error("Stockage média indisponible."));
+    r.onblocked=()=>reject(Error("Stockage média bloqué : ferme les autres onglets Video Studio et réessaie."));
+  });
+}
+// Keep media as plain bytes in IndexedDB. Safari can abort a transaction when a Blob
+// read from another database is copied into this store. Materialize before opening a tx.
+const MEDIA_ENCODING="video-studio.media-bytes.v1";
+async function encodeMedia(blob){
+  if(!(blob instanceof Blob)||!blob.size)throw Error("Média vide ou illisible.");
+  let bytes;
+  if(typeof blob.arrayBuffer==="function")bytes=await blob.arrayBuffer();
+  else bytes=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error||Error("Lecture média impossible."));reader.readAsArrayBuffer(blob);});
+  if(!(bytes instanceof ArrayBuffer)||bytes.byteLength!==blob.size)throw Error("Lecture média incomplète.");
+  return {encoding:MEDIA_ENCODING,type:blob.type||"application/octet-stream",bytes};
+}
+function decodeMedia(value){
+  if(value instanceof Blob)return value; // legacy projects
+  if(value?.encoding===MEDIA_ENCODING&&value.bytes instanceof ArrayBuffer&&value.bytes.byteLength>0)return new Blob([value.bytes],{type:value.type||"application/octet-stream"});
+  return null;
+}
+function storageFailure(error){
+  if(error?.name==="QuotaExceededError")return Error("Espace de stockage local insuffisant. Libère de la place sans effacer les données Storylab, puis réessaie.");
+  if(error?.name==="DataCloneError")return Error("Format média non accepté par le stockage local.");
+  if(error?.name==="AbortError")return Error("Le navigateur a annulé l’enregistrement média. Garde Video Studio ouvert et réessaie.");
+  return Error(error?.message||"Stockage média interrompu par le navigateur.");
+}
+async function mediaTransaction(action,id,value){
+  const db=await openDb();
+  return new Promise((resolve,reject)=>{
+    let tx,req,requestError=null,result=null,finished=false;
+    const finish=(error)=>{if(finished)return;finished=true;db.close();if(error)reject(storageFailure(error));else resolve(result);};
+    try{
+      tx=db.transaction(STORE,action==="get"?"readonly":"readwrite");
+      tx.oncomplete=()=>finish();
+      tx.onabort=()=>finish(tx.error||requestError||Object.assign(Error("Transaction annulée."),{name:"AbortError"}));
+      tx.onerror=e=>{requestError=requestError||e.target?.error||tx.error;};
+      const store=tx.objectStore(STORE);
+      req=action==="put"?store.put(value,id):action==="delete"?store.delete(id):store.get(id);
+      req.onerror=()=>{requestError=req.error;};
+      req.onsuccess=()=>{result=req.result;};
+    }catch(error){try{tx?.abort();}catch{}finish(error);}
+  });
+}
+async function imageDb(action,id,blob){
+  if(action==="put")return mediaTransaction("put",id,await encodeMedia(blob));
+  if(action==="delete")return mediaTransaction("delete",id);
+  return decodeMedia(await mediaTransaction("get",id));
+}
 function loadProject(){try{const saved=JSON.parse(localStorage.getItem("video-studio-project")||"null");$("project-title").value=saved?.title??"L'histoire de l'électricité";$("project-topic").value=saved?.topic??"Comment l'électricité est devenue indispensable à notre quotidien.";scenes=Array.isArray(saved?.scenes)&&saved.scenes.length?saved.scenes:structuredClone(DEFAULT_SCENES);projectSource=saved?.source||null;}catch{scenes=structuredClone(DEFAULT_SCENES);}}
 function projectSnapshot(){return {title:$("project-title").value,topic:$("project-topic").value,scenes,source:projectSource,updatedAt:new Date().toISOString()};}
 function persist(){localStorage.setItem("video-studio-project",JSON.stringify(projectSnapshot()));$("save-state").textContent="Sauvegardé sur cet appareil";updateMeta();}
@@ -64,17 +115,24 @@ function prepareTransfer(record,localId){
   });
   return {items,project:{title:String(record.title||"Projet Storylab"),topic:String(record.topic||""),scenes:mapped,source:{app:"STORYLAB",transferId:record.id,format:record.format,style:record.style,dossier:record.source||null},updatedAt:new Date().toISOString()},images:record.scenes.filter(p=>validMedia(p.image,"image")).length,remote:record.scenes.filter(p=>!validMedia(p.image,"image")&&safeHttps(p.imageUrl)).length,clips:record.scenes.filter(p=>validMedia(p.clip,"video")).length,voices:record.scenes.filter(p=>validMedia(p.voice,"audio")).length};
 }
+// Use one short transaction per media; do not hold a transaction open while
+// reading transferred blobs. The project pointer is committed only after all writes.
+async function removeStagedMedia(ids){
+  for(const id of ids){try{await imageDb("delete",id);}catch{/* Best effort: active draft and source stay intact. */}}
+}
 async function storeMediaBatch(items){
-  if(!items.length)return;
-  const db=await openDb();
-  return new Promise((resolve,reject)=>{
-    try{
-      const tx=db.transaction(STORE,"readwrite"),store=tx.objectStore(STORE);
-      for(const [id,blob] of items)store.put(blob,id);
-      tx.oncomplete=()=>{db.close();resolve();};
-      tx.onerror=tx.onabort=()=>{db.close();reject(tx.error||Error("Stockage média interrompu."));};
-    }catch(e){db.close();reject(e);}
-  });
+  const staged=[];
+  try{
+    for(let i=0;i<items.length;i++){
+      const [id,blob]=items[i];
+      transferNotice("Importation des médias · "+(i+1)+"/"+items.length+"…");
+      let encoded;
+      try{encoded=await encodeMedia(blob);}catch(error){throw Error("Lecture du média "+(i+1)+" impossible : "+(error.message||"fichier inaccessible")+". Renvoie le dossier depuis Storylab si nécessaire.");}
+      await mediaTransaction("put",id,encoded);
+      staged.push(id);
+    }
+    return staged;
+  }catch(error){await removeStagedMedia(staged);throw error;}
 }
 function applyProject(project){
   $("project-title").value=project.title;$("project-topic").value=project.topic;
@@ -99,11 +157,11 @@ async function inspectStorylab(){
 }
 async function importStorylab(){
   if(importing)return;importing=true;const b=$("import-storylab");b.disabled=true;
-  let committed=false;
+  let committed=false,staged=[];
   try{
     const record=verifyTransfer(await handoff("get"),readHandoffId()),p=prepareTransfer(record,crypto.randomUUID());
     transferNotice("Importation des plans et médias…");
-    await storeMediaBatch(p.items);
+    staged=await storeMediaBatch(p.items);
     // Keep the existing draft and its media; only replace the active pointer after saving succeeds.
     localStorage.setItem(BACKUP_KEY,JSON.stringify(projectSnapshot()));
     localStorage.setItem(PROJECT_KEY,JSON.stringify(p.project));
@@ -113,7 +171,7 @@ async function importStorylab(){
     if(readHandoffId())history.replaceState(null,"",location.pathname+location.search);
     const missing=p.project.scenes.length-p.images-p.remote;
     transferNotice("Dossier importé : "+p.project.scenes.length+" plans, "+p.images+" images locales"+(p.remote?", "+p.remote+" images distantes":"")+(missing?", "+missing+" sans illustration":"")+(p.clips?", "+p.clips+" clips conservés":"")+(p.voices?", "+p.voices+" voix conservées":"")+". "+(!consumed?"Le dossier de transfert n'a pas pu être retiré. ":"")+"Le brouillon précédent reste récupérable.");
-  }catch(e){transferNotice(committed?"Dossier sauvegardé ; actualise la page pour retrouver les plans.":"Import impossible : "+e.message+". Le brouillon actuel est conservé.");if(!committed)b.disabled=false;}
+  }catch(e){if(!committed)await removeStagedMedia(staged);transferNotice(committed?"Dossier sauvegardé ; actualise la page pour retrouver les plans.":"Import impossible : "+e.message+" Le brouillon actuel et le dossier Storylab sont conservés.");if(!committed)b.disabled=false;}
   finally{importing=false;}
 }
 async function restorePreviousProject(){
