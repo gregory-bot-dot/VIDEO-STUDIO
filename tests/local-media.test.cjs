@@ -1,0 +1,69 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+const original=fs.readFileSync(path.join(__dirname,"../app-v1.5.js"),"utf8");
+const code=original.replace("loadProject();void renderScenes();initStorylabImport();","");
+function harness(){
+  const nodes=new Map(),storage=new Map(),media=new Map(),frames=new Map();let seq=0,now=0,transfer=null,writes=0,fail=null,failProjectWrite=false;
+  function element(id){
+    if(nodes.has(id))return nodes.get(id);
+    const attrs=new Map(),handlers={};
+    const node={style:{},dataset:{},children:[],textContent:"",value:"",files:[],disabled:false,hidden:false,ended:false,currentTime:0,paused:true,muted:false,
+      addEventListener(name,fn){handlers[name]=fn},emit(name,event={}){return handlers[name]?.(event)},setAttribute(k,v){attrs.set(k,v)},hasAttribute(k){return attrs.has(k)},removeAttribute(k){attrs.delete(k)},get src(){return attrs.get("src")||""},set src(v){attrs.set("src",v)},pause(){this.paused=true},play(){this.paused=false;return this.blocked?Promise.reject(Error("gesture required")):Promise.resolve()},load(){this.paused=true},showModal(){this.open=true},close(){this.open=false},append(...children){this.children.push(...children)},replaceChildren(){this.children=[]},click(){}};
+    nodes.set(id,node);return node;
+  }
+  const doc={hidden:false,getElementById:element,createElement:n=>element("created"+(++seq)),addEventListener(){}};
+  const globals={document:doc,window:{addEventListener(){}},location:{hash:"",pathname:"/",search:""},history:{replaceState(){}},URL,URLSearchParams,crypto:global.crypto,Blob,ArrayBuffer,structuredClone,TextEncoder,TextDecoder,console,performance:{now:()=>now},requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq},cancelAnimationFrame:i=>frames.delete(i),
+    localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>{if(failProjectWrite&&k==="video-studio-project")throw Error("Quota localStorage");storage.set(k,v)},removeItem:k=>storage.delete(k)},getTransfer:()=>structuredClone(transfer),consume:id=>{if(transfer?.id===id)transfer=null},
+    mediaTx:async (op,id,v)=>{if(op==="get")return structuredClone(media.get(id));if(op==="delete")return media.delete(id);if(++writes===fail)throw Error("Interruption simulée");media.set(id,structuredClone(v));}};
+  const ctx=vm.createContext(globals);
+  vm.runInContext(code+"\nmediaTransaction=mediaTx;handoff=async (op,id)=>op==='get'?getTransfer():consume(id);loadProject();persist();",ctx);
+  const evalx=x=>vm.runInContext(x,ctx);
+  return {ctx,evalx,element,storage,media,frames,transfer(v){transfer=v},getTransfer:()=>transfer,failAt:n=>{fail=n;writes=0},failPointer:value=>{failProjectWrite=value},step(ms){now+=ms;const callbacks=[...frames.values()];frames.clear();callbacks.forEach(f=>f(now));}};
+}
+const image=new Blob([Uint8Array.of(1,2,3)],{type:"image/png"}),clip=new Blob([Uint8Array.of(4,5,6)],{type:"video/mp4"}),voice=new Blob([Uint8Array.of(7,8,9)],{type:"audio/wav"});
+function same(actual,expected){return Promise.all([actual.arrayBuffer(),expected.arrayBuffer()]).then(([a,b])=>assert.deepEqual(Buffer.from(a),Buffer.from(b)))}
+async function transfer(h,version){const pack=async b=>version===1?b:{encoding:"angus.media-bytes.v1",bytes:await b.arrayBuffer(),type:b.type};const record={schema:"angus.storylab.video-studio",version,id:"handoff",title:"Test vidéo",scenes:[{title:"Plan A",duration:2,image:await pack(image),clip:await pack(clip),voice:await pack(voice)},{title:"Plan B",duration:3,image:await pack(image)}]};h.transfer(record);return record;}
+const settle=()=>new Promise(r=>setImmediate(r));
+test("transferts legacy et v2 lisibles, clips et voix récupérés, brouillon restaurable",async()=>{
+  for(const version of [1,2]){
+    const h=harness();await transfer(h,version);await h.ctx.importStorylab();
+    assert.equal(h.getTransfer(),null);assert.equal(h.evalx("scenes.length"),2);assert.equal(h.evalx("prepared"),true);assert.equal(h.element("preview-video").muted,true);assert.match(h.element("preview-voice").src,/^blob:/);
+    for(const [kind,b] of [["image",image],["clip",clip],["voice",voice]])await same(await h.evalx("readSceneMedia(scenes[0],"+JSON.stringify(kind)+")"),b);
+    await h.ctx.restorePreviousProject();assert.equal(h.evalx("scenes.length"),5);
+  }
+});
+test("interruption du transfert : projet, transfert et médias précédents intacts",async()=>{
+  const h=harness();const before=h.storage.get("video-studio-project");await transfer(h,2);h.failAt(2);await h.ctx.importStorylab();
+  assert.equal(h.storage.get("video-studio-project"),before);assert.ok(h.getTransfer());assert.equal(h.media.size,0);
+});
+test("lecture clip + voix, pause, reprise et enchaînement automatique",async()=>{
+  const h=harness();await transfer(h,2);await h.ctx.importStorylab();await h.ctx.startPlayback();
+  assert.equal(h.element("preview-video").paused,false);assert.equal(h.element("preview-voice").paused,false);h.step(700);h.ctx.pausePlayback();assert.equal(h.evalx("elapsed"),700);assert.equal(h.element("preview-video").paused,true);assert.equal(h.element("preview-voice").paused,true);
+  await h.ctx.startPlayback();h.step(1301);await settle();await settle();assert.equal(h.evalx("selectedIndex"),1);assert.equal(h.evalx("playing"),true);h.step(3100);assert.equal(h.evalx("playing"),false);assert.match(h.element("playback-status").textContent,/terminée/);
+});
+test("blocage autoplay : pause lisible et reprise manuelle",async()=>{
+  const h=harness();await transfer(h,2);await h.ctx.importStorylab();h.element("preview-voice").blocked=true;assert.equal(await h.ctx.startPlayback(),false);assert.match(h.element("playback-status").textContent,/bloquée/);assert.equal(h.element("preview-video").paused,true);h.element("preview-voice").blocked=false;assert.equal(await h.ctx.startPlayback(),true);
+});
+test("sauvegarde portable : mêmes octets, nouvelles clés, vérification des données endommagées",async()=>{
+  const h=harness();await transfer(h,2);await h.ctx.importStorylab();
+  const result=await h.evalx("buildBackup(projectSnapshot(),readSceneMedia)");assert.equal(result.count,4);
+  const decoded=await h.ctx.parseBackup(result.blob);assert.equal(decoded.project.scenes.length,2);assert.notEqual(decoded.project.scenes[0].id,h.evalx("scenes[0].id"));
+  for(const [i,b] of [image,clip,voice,image].entries())await same(decoded.items[i][1],b);
+  assert.equal(decoded.project.scenes[0].hasClip,true);assert.equal(decoded.project.scenes[0].hasVoice,true);
+  await assert.rejects(h.ctx.parseBackup(result.blob.slice(0,result.blob.size-1)),/invalide|taille/);
+  await assert.rejects(h.ctx.parseBackup(new Blob(["not a video studio backup"])),/non reconnu/);
+});
+test("restauration sauvegarde et retour au projet précédent",async()=>{
+  const h=harness();await transfer(h,2);await h.ctx.importStorylab();const saved=await h.evalx("buildBackup(projectSnapshot(),readSceneMedia)");
+  await h.ctx.restorePreviousProject();assert.equal(h.evalx("scenes.length"),5);h.element("backup-file").files=[saved.blob];await h.element("backup-file").emit("change");
+  assert.equal(h.evalx("scenes.length"),2);await same(await h.evalx("readSceneMedia(scenes[0],'voice')"),voice);
+  await h.ctx.restorePreviousProject();assert.equal(h.evalx("scenes.length"),5);
+});
+test("édition de scène : les nouveaux fichiers sont isolés et une erreur annule la sauvegarde",async()=>{
+  const h=harness();await transfer(h,2);await h.ctx.importStorylab();const oldKey=h.evalx("mediaKey(scenes[0],'clip')");h.ctx.openEditor(0);const replacement=new Blob(["new clip"],{type:"video/mp4"});h.element("scene-clip").files=[replacement];h.element("scene-voice").files=[new Blob(["new voice"],{type:"audio/wav"})];
+  const event={submitter:{id:"save-scene"},preventDefault(){}};h.failAt(2);await h.element("scene-form").emit("submit",event);assert.equal(h.evalx("mediaKey(scenes[0],'clip')"),oldKey);assert.match(h.element("scene-media-status").textContent,/impossible/);
+  h.failAt(-1);await h.element("scene-form").emit("submit",event);assert.notEqual(h.evalx("mediaKey(scenes[0],'clip')"),oldKey);await same(await h.evalx("readSceneMedia(scenes[0],'clip')"),replacement);await same(await h.ctx.imageDb("get",oldKey),clip);
+});
+
+test("échec de sauvegarde du pointeur : le brouillon de secours antérieur est conservé",async()=>{const h=harness();h.storage.set("video-studio-previous-project",'ancien brouillon');const original=h.storage.get("video-studio-project");await transfer(h,2);h.failPointer(true);await h.ctx.importStorylab();assert.equal(h.storage.get("video-studio-previous-project"),"ancien brouillon");assert.equal(h.storage.get("video-studio-project"),original);assert.equal(h.media.size,0);assert.ok(h.getTransfer());});

@@ -36,3 +36,13 @@ Le projet est statique : ouvre `index.html` depuis un hébergement HTTPS (GitHub
 ## V1.1 — liaison avec Storylab
 
 Depuis les plans de Storylab, **Envoyer vers Video Studio** prépare un dossier local (IndexedDB, même origine GitHub Pages). Dans Video Studio, **Importer le dossier** conserve l'ancien brouillon avant d'ouvrir le nouveau. Les plans, durées, narration, sous-titres, direction artistique et médias disponibles sont transférés sans appel IA, sans clé et sans serveur supplémentaire. Les clips et les voix enregistrées sont stockés pour la prochaine étape de montage ; seules les illustrations et les textes sont actuellement prévisualisés. Les images distantes peuvent expirer, et les plans dont les médias sont introuvables restent éditables. Les deux applications doivent être ouvertes dans le même navigateur et sur la même origine HTTPS.
+
+
+## V1.5 — lecture et sauvegarde locale
+
+- Le lecteur lit les clips et les voix transférés depuis Storylab, ainsi que les illustrations. La voix off remplace le son du clip si les deux existent. Les scènes s’enchaînent selon leur durée prévue ; Safari peut demander une nouvelle pression sur Lecture.
+- Le bouton Modifier permet de choisir une image, une vidéo (y compris exportée d’Avatar Live) et une voix locale. Les nouvelles pièces jointes sont stockées sous de nouvelles clés pour ne pas modifier les médias d’un brouillon récupérable.
+- Préparer la sauvegarde crée un fichier portable .vsproject (manifest JSON et octets médias, sans dépendance, sans clé ni serveur). Télécharger puis conserver dans Fichiers. Ouvrir une sauvegarde conserve le brouillon précédent et importe les fichiers sous de nouvelles clés. Les liens distants ne sont pas téléchargés automatiquement et peuvent expirer.
+- Les schémas de transfert Storylab V1/V2 et les anciennes clés médias restent compatibles. L’export du film MP4 n’est pas encore activé. La compatibilité des codecs, lecture et téléchargement sur iPhone doit être validée sur l’appareil.
+
+Tests de logique : `node --test tests/local-media.test.cjs`. IndexedDB et les éléments médias sont simulés dans ces tests ; ils ne prouvent pas la compatibilité Safari.
