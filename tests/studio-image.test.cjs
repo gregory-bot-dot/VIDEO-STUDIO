@@ -12,7 +12,7 @@ test("browser UI makes no automatic generation, requires free confirmation and k
  const vm=require("node:vm"),fs=require("node:fs");
  const nodes=new Map();
  function elem(id){if(!nodes.has(id))nodes.set(id,{id,value:"",checked:false,hidden:false,disabled:false,files:[],removeAttribute(k){delete this[k];}});return nodes.get(id);}
- elem("native-image-mode").value="scene";elem("native-image-style").value="realistic";elem("native-image-ratio").value="9:16";elem("native-image-prompt").value="Une forêt";
+ elem("native-image-transport").value="worker";elem("native-image-mode").value="scene";elem("native-image-style").value="realistic";elem("native-image-ratio").value="9:16";elem("native-image-prompt").value="Une forêt";
  const s={id:"s",title:"Forêt"};let authUser={uid:"u",getIdToken:async()=>"test-token"};let requests=0;
  const ctx={document:{getElementById:elem},storylabAuth:{getCurrentUser:()=>authUser},addEventListener(){},setInterval(){},setTimeout,clearTimeout,localStorage:{getItem(){return null;},setItem(){throw Error("storage unavailable");}},editorBusy:()=>false,selectedCard:()=>s,projectId:"p",projectSnapshot:()=>({id:"p",title:"Test",topic:"Nature",format:"9:16"}),fetch:async(url,options)=>{requests++;assert.equal(url,"https://storylab-api.pasquet-gregory.workers.dev/agnes/images/generations");assert.equal(options.headers.Authorization,"Bearer test-token");assert.equal(JSON.parse(options.body).model,"agnes-image-2.5-flash");return {ok:false,status:429,headers:{get(k){return k==="Retry-After"?"60":null;}},json:async()=>({retryAfter:"60"})};},URL,Blob,atob,Uint8Array,Date,JSON,Number,Math,String,Object,Array,Error,RegExp};
  vm.runInNewContext(fs.readFileSync(require.resolve("../studio-image.js"),"utf8"),ctx);
@@ -21,4 +21,20 @@ test("browser UI makes no automatic generation, requires free confirmation and k
  elem("native-image-free").checked=true;elem("native-image-free").onchange();assert.equal(elem("native-image-generate").disabled,false);
  await elem("native-image-generate").onclick();assert.equal(requests,1);assert.equal(elem("native-image-generate").disabled,true);assert.match(elem("native-image-status").textContent,/Agnes en pause/);
  await elem("native-image-generate").onclick();assert.equal(requests,1);
+});
+
+test("direct keys: reuse the first valid Storylab key, no raw secret in UI",()=>{
+ assert.equal(H.savedKey(JSON.stringify(["sk-example","sk-other"])),"sk-example");assert.equal(H.savedKey(JSON.stringify(["invalid","sk-other"])),"");assert.equal(H.savedKey("broken"),"");assert.equal(H.validKey("sk-test\nmalicious"),false);assert.equal(H.retrySecondsFor(true,null),900);assert.equal(H.retrySecondsFor(true,"60"),60);assert.equal(H.retrySecondsFor(false,null),30);
+});
+test("direct mode without Google sends only the Agnes request and never falls back",async()=>{
+ const vm=require("node:vm"),fs=require("node:fs"),nodes=new Map(),calls=[];
+ function elem(id){if(!nodes.has(id))nodes.set(id,{id,value:"",checked:false,hidden:false,disabled:false,files:[],removeAttribute(k){delete this[k];}});return nodes.get(id);}
+ elem("native-image-transport").value="direct";elem("native-image-mode").value="standalone";elem("native-image-style").value="realistic";elem("native-image-ratio").value="9:16";elem("native-image-prompt").value="Une forêt";
+ const ctx={document:{getElementById:elem},addEventListener(){},setInterval(){},setTimeout,clearTimeout,localStorage:{getItem(k){return k==="storylab_keys"?JSON.stringify(["sk-test-key","sk-unused"]):null;},setItem(){}},editorBusy:()=>false,selectedCard:()=>({id:"s"}),projectId:"p",projectSnapshot:()=>({id:"p",title:"Test",topic:"Nature",format:"9:16"}),fetch:async(url,options)=>{calls.push(url);assert.equal(url,"https://apihub.agnes-ai.com/v1/images/generations");assert.equal(options.headers.Authorization,"Bearer sk-test-key");assert.equal(options.credentials,"omit");assert.equal(options.redirect,"error");return {ok:false,status:503,headers:{get(){return null;}},text:async()=>"<html>Cloudflare 1015</html>"};},URL,Blob,atob,Uint8Array,Date,JSON,Number,Math,String,Object,Array,Error,RegExp};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../studio-image.js"),"utf8"),ctx);
+ assert.equal(elem("native-image-worker").hidden,true);assert.equal(elem("native-image-generate").disabled,true);assert.match(elem("native-image-key-status").textContent,/Clé Storylab trouvée/);assert.doesNotMatch(elem("native-image-key-status").textContent,/sk-test-key/);
+ await elem("native-image-generate").onclick();assert.equal(calls.length,0);
+ elem("native-image-free").checked=true;elem("native-image-free").onchange();assert.equal(elem("native-image-generate").disabled,false);
+ await elem("native-image-generate").onclick();assert.equal(calls.length,1);assert.equal(elem("native-image-generate").disabled,true);
+ await elem("native-image-generate").onclick();assert.equal(calls.length,1);assert.match(elem("native-image-status").textContent,/Agnes en pause/);
 });
