@@ -14,8 +14,18 @@ const names={ltx:"LTX 2.5",wan:"Wan 2.2"};
 const $id=id=>document.getElementById(id);
 const dialog=$id("video-ai-dialog"),form=$id("ai-form");
 if(!dialog||!form)return;
-let target=null,busy=false,authClient=null,authSetup=null,protocolReady=false,imageBlob=null,imageUrl="",resultUrl="",imageEpoch=0,openEpoch=0,quotaEpoch=0;
-const status=message=>{$id("ai-status").textContent=message};
+let target=null,busy=false,completed=false,authClient=null,authSetup=null,protocolReady=false,imageBlob=null,imageUrl="",resultUrl="",imageEpoch=0,openEpoch=0,quotaEpoch=0;
+const status=message=>{$id("ai-status").textContent=message;updateGlobal();};
+function updateGlobal(){
+ const pending=getPending(),banner=$id("ai-global-banner");
+ if(!banner)return;
+ const visible=!!(busy||pending||completed)&&window.studioActiveStep!=="ai";
+ banner.hidden=!visible;
+ $id("nav-ai-dot").hidden=!(busy||pending);
+ $id("ai-global-label").textContent=busy?"Génération IA en cours":pending?"Génération à récupérer":"Clip IA enregistré";
+ $id("ai-global-status").textContent=$id("ai-status").textContent;
+}
+window.refreshVideoAIStatus=updateGlobal;
 const currentScene=()=>scenes.find(s=>s.id===target?.id);
 function pendingKey(){return "video-studio.ai-job.v1."+authClient?.currentUser?.uid;}
 function getPending(){if(!authClient?.currentUser)return null;try{return JSON.parse(localStorage.getItem(pendingKey())||"null");}catch{return null;}}
@@ -35,7 +45,7 @@ async function initAuth(){
      if(!settled){settled=true;resolve();}
      $id("ai-login").hidden=!!user;$id("ai-auth-status").textContent=user?"Compte AI Hub connecté.":"Connecte ton compte AI Hub directement ici.";
      $id("ai-password").value="";
-     if(dialog.open&&!busy){sync();void refreshQuota();}
+     if(window.studioActiveStep==="ai"&&!busy){sync();void refreshQuota();}
    });});
  })().catch(e=>{authSetup=null;throw e;});
  return authSetup;
@@ -48,7 +58,7 @@ async function checkProtocol(){
 async function call(route,body){
  const user=authClient?.currentUser;if(!user)throw Error("Connecte ton compte AI Hub.");
  const r=await fetch(API+"/"+route,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},body:JSON.stringify(body)});
- if(!r.ok){const data=await r.json().catch(()=>({}));throw Error(data.error||"HTTP "+r.status);}
+ if(!r.ok){const data=await r.json().catch(()=>({}));const err=Error(data.error||"HTTP "+r.status);err.httpStatus=r.status;throw err;}
  return r;
 }
 function showQuota(q){
@@ -107,10 +117,11 @@ function sync(){
  for(const id of ["ai-model","ai-image-source","ai-image","ai-prompt","ai-duration","ai-hf-token","ai-free"])$id(id).disabled=busy||!!p;
  $id("ai-hf-token").disabled=busy;$id("ai-free").disabled=busy;
  $id("ai-generate").disabled=busy||!!p||!connected||!protocolReady||(wan&&!imageBlob);
- $id("ai-close").disabled=busy;$id("ai-quota-refresh").disabled=busy;
+ $id("ai-scene-select").disabled=busy;$id("ai-quota-refresh").disabled=busy;
  $id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title;
  $id("ai-abandon").hidden=!p||busy;
- if(p&&!busy&&p.sceneId!==target?.id)status("Une génération est en attente pour la scène « "+p.sceneTitle+" ». Ouvre cette scène pour la récupérer.");
+ if(p&&!busy&&p.sceneId!==target?.id)status("Une génération est en attente pour la scène « "+p.sceneTitle+" ». Sélectionne cette scène pour la récupérer.");
+ updateGlobal();
 }
 function resetResult(){
  if(resultUrl)URL.revokeObjectURL(resultUrl);resultUrl="";const v=$id("ai-result");v.pause();v.removeAttribute("src");v.hidden=true;
@@ -139,13 +150,14 @@ async function downloadAndAttach(p,url){
  const scene=currentScene();
  if(!scene||scene.id!==p.sceneId||scene.title!==p.sceneTitle||authClient?.currentUser?.uid!==p.owner)throw Error("La scène ou le compte a changé. Télécharge le clip manuellement.");
  if((scene.clipKey??null)!==p.oldClipKey||(scene.clipUrl??null)!==p.oldClipUrl)throw Error("Le clip de cette scène a changé. Télécharge le nouveau clip manuellement.");
- await attachGeneratedClip(scene.id,blob);putPending(null);
+ if(editorBusy()||playing)throw Error("Clip prêt à l’enregistrement. Termine l’édition ou arrête la lecture, puis récupère le résultat.");
+ await attachGeneratedClip(scene.id,blob,{preserveSelection:window.studioActiveStep!=="ai"});putPending(null);completed=true;
  resetResult();resultUrl=URL.createObjectURL(blob);$id("ai-result").src=resultUrl;$id("ai-result").hidden=false;$id("ai-download").href=resultUrl;$id("ai-download").download="scene-"+scene.id+".mp4";$id("ai-download").hidden=false;
  status("Clip ajouté à la scène et enregistré localement. Durée de la scène et voix conservées.");
 }
 async function generate(resume){
  if(busy||!authClient?.currentUser)return;
- busy=true;sync();const secret=$id("ai-hf-token").value.trim(),owner=authClient.currentUser.uid;
+ busy=true;completed=false;sync();const secret=$id("ai-hf-token").value.trim(),owner=authClient.currentUser.uid;
  try{
   await checkProtocol();let p=getPending();
   if(resume){
@@ -161,11 +173,13 @@ async function generate(resume){
     p={owner,sceneId:scene.id,sceneTitle:scene.title,model,authenticated:!!secret,oldClipKey:scene.clipKey??null,oldClipUrl:scene.clipUrl??null};
     // Save a pending marker BEFORE submission. A lost response must not trigger another GPU job.
     putPending({...p,uncertain:true});status("Envoi au générateur "+names[model]+"…");
-    const started=await(await call("start",{model,prompt,image,duration:Number($id("ai-duration").value),format:"portrait",token:secret,freeConfirmed:$id("ai-free").checked})).json();
+    let started;
+    try{started=await(await call("start",{model,prompt,image,duration:Number($id("ai-duration").value),format:"portrait",token:secret,freeConfirmed:$id("ai-free").checked})).json();}
+    catch(error){if([400,401,403,413,429].includes(error.httpStatus)&&authClient.currentUser?.uid===owner)putPending(null);throw error;}
     if(started.model!==model||! /^[a-f0-9]{32}$/i.test(started.event_id||""))throw Error("Identifiant ou moteur non confirmé. Ne relance pas immédiatement.");
     if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");p={...p,eventId:started.event_id};putPending(p);showQuota(started.quota);
   }
-  if(!p.url){if(!p.eventId)throw Error("La demande précédente n’a pas renvoyé d’identifiant. Abandonne le suivi seulement après avoir vérifié le quota.");status(names[p.model]+" : génération en cours. Garde Video Studio ouvert.");p.url=await receive(p,secret);if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");putPending(p);}
+  if(!p.url){if(!p.eventId)throw Error("La demande précédente n’a pas renvoyé d’identifiant. Abandonne le suivi seulement après avoir vérifié le quota.");status(names[p.model]+" : génération en cours. Tu peux changer d’étape en laissant Video Studio ouvert.");p.url=await receive(p,secret);if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");putPending(p);}
   await downloadAndAttach(p,p.url);
  }catch(e){status(e.message);}
  finally{busy=false;sync();void refreshQuota();}
@@ -179,20 +193,36 @@ $id("ai-image").onchange=()=>chooseImage();
 $id("ai-hf-token").oninput=()=>{quotaEpoch++;$id("ai-quota").textContent="Actualise le quota après avoir saisi le jeton.";};
 $id("ai-quota-refresh").onclick=refreshQuota;
 $id("ai-login").addEventListener("submit",async e=>{e.preventDefault();try{await initAuth();await authClient.signInWithEmailAndPassword($id("ai-email").value.trim(),$id("ai-password").value);}catch{$id("ai-auth-status").textContent="Connexion impossible. Vérifie ton adresse et ton mot de passe AI Hub.";}finally{$id("ai-password").value="";}});
-$id("ai-close").onclick=()=>{if(!busy)dialog.close();};
-dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
-dialog.addEventListener("close",()=>{openEpoch++;imageEpoch++;quotaEpoch++;clearImage();resetResult();$id("ai-hf-token").value="";$id("ai-free").checked=false;});
-window.openVideoAI=async function(id){
- if(editorBusy()||busy)return;
- const scene=scenes.find(s=>s.id===id);if(!scene)return;stopPlayback();target={id:scene.id,title:scene.title};
- const epoch=++openEpoch;resetResult();clearImage();$id("ai-scene-title").textContent=scene.title;
+function refreshScenes(){
+ const select=$id("ai-scene-select"),old=select.value;
+ select.replaceChildren(...scenes.map((scene,i)=>{const option=document.createElement("option");option.value=scene.id;option.textContent=(i+1)+". "+scene.title+(scene.hasClip||scene.clipUrl?" (clip présent)":"");return option;}));
+ if(scenes.some(s=>s.id===old))select.value=old;
+}
+async function selectTarget(id,{force=false}={}){
+ refreshScenes();
+ if(busy){if(target)$id("ai-scene-select").value=target.id;sync();return;}
+ const scene=scenes.find(s=>s.id===id)||selectedCard();if(!scene)return;
+ $id("ai-scene-select").value=scene.id;
+ if(target?.id===scene.id&&target.title===scene.title&&!force){sync();if(!authClient||!protocolReady){try{await initAuth();await checkProtocol();void refreshQuota();}catch(e){status(e.message);}}return;}
+ target={id:scene.id,title:scene.title};
+ const epoch=++openEpoch;completed=false;resetResult();clearImage();$id("ai-scene-title").textContent=scene.title;
  $id("ai-prompt").value=String(scene.visual||scene.title||"").slice(0,2000);$id("ai-duration").value=String(Math.max(1,Math.min(5,Math.round(Number(scene.duration)||5))));
- $id("ai-model").value=scene.imageUrl||scene.imageKey?"wan":"ltx";$id("ai-image-source").value="scene";$id("ai-image").value="";status("Prêt.");
- dialog.showModal();sync();
- try{if($id("ai-model").value==="ltx"&&await readSceneMedia(scene,"image"))$id("ai-model").value="wan";}
- catch{}
+ $id("ai-model").value=scene.imageUrl||scene.imageKey?"wan":"ltx";$id("ai-image-source").value="scene";$id("ai-image").value="";status("Prêt.");sync();
+ try{if($id("ai-model").value==="ltx"&&await readSceneMedia(scene,"image"))$id("ai-model").value="wan";}catch{}
  if(epoch!==openEpoch)return;sync();void chooseImage();
- try{await initAuth();await checkProtocol();if(epoch===openEpoch){const p=getPending();if(p?.sceneId===id){$id("ai-model").value=p.model;status("Une génération précédente est en attente. Récupère-la sans relancer le GPU.");}sync();void refreshQuota();}}
- catch(e){if(epoch===openEpoch){status(e.message);sync();}}
-};
+ try{
+   await initAuth();if(!protocolReady)await checkProtocol();
+   if(epoch!==openEpoch)return;
+   const pending=getPending();
+   if(pending?.sceneId===scene.id){$id("ai-model").value=pending.model;status(pending.url?"Clip prêt à enregistrer. Récupère le résultat précédent.":"Une génération précédente est en attente. Récupère-la sans relancer le GPU.");sync();}
+   else if(pending){status("Une génération est en attente pour la scène « "+pending.sceneTitle+" ». Sélectionne-la pour récupérer le clip.");}
+   sync();void refreshQuota();
+ }catch(e){if(epoch===openEpoch){status(e.message);sync();}}
+}
+window.selectVideoAIScene=function(id){if(busy){updateGlobal();return;}const pending=getPending();const choice=id||target?.id||pending?.sceneId||selectedCard()?.id;void selectTarget(choice);};
+window.openVideoAI=function(id){if(editorBusy())return;window.goStudioStep?.("ai",{sceneId:id});if(busy)status("Une génération est déjà en cours. Tu peux suivre son résultat ici.");};
+$id("ai-scene-select").onchange=()=>selectTarget($id("ai-scene-select").value);
+window.addEventListener("online",()=>{if(window.studioActiveStep==="ai"&&!busy)void refreshQuota();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){updateGlobal();if(window.studioActiveStep==="ai"&&!busy)sync();}});
+if(window.studioActiveStep==="ai")window.selectVideoAIScene();
 })();

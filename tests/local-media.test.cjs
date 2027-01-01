@@ -4,7 +4,7 @@ const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const original=fs.readFileSync(path.join(__dirname,"../app-v1.5.js"),"utf8");
 const code=original.replace("loadProject();void renderScenes();initStorylabImport();","");
 function harness(){
-  const nodes=new Map(),storage=new Map(),media=new Map(),frames=new Map();let seq=0,now=0,transfer=null,writes=0,fail=null,failProjectWrite=false;
+  const nodes=new Map(),storage=new Map(),media=new Map(),frames=new Map();let seq=0,now=0,transfer=null,writes=0,reads=0,fail=null,failProjectWrite=false;
   function element(id){
     if(nodes.has(id))return nodes.get(id);
     const attrs=new Map(),handlers={};
@@ -15,11 +15,11 @@ function harness(){
   const doc={hidden:false,getElementById:element,createElement:n=>element("created"+(++seq)),addEventListener(){}};
   const globals={document:doc,window:{addEventListener(){}},location:{hash:"",pathname:"/",search:""},history:{replaceState(){}},URL,URLSearchParams,crypto:global.crypto,Blob,ArrayBuffer,structuredClone,TextEncoder,TextDecoder,console,performance:{now:()=>now},requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq},cancelAnimationFrame:i=>frames.delete(i),
     localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>{if(failProjectWrite&&k==="video-studio-project")throw Error("Quota localStorage");storage.set(k,v)},removeItem:k=>storage.delete(k)},getTransfer:()=>structuredClone(transfer),consume:id=>{if(transfer?.id===id)transfer=null},
-    mediaTx:async (op,id,v)=>{if(op==="get")return structuredClone(media.get(id));if(op==="delete")return media.delete(id);if(++writes===fail)throw Error("Interruption simulée");media.set(id,structuredClone(v));}};
+    mediaTx:async (op,id,v)=>{if(op==="get"){reads++;return structuredClone(media.get(id));}if(op==="delete")return media.delete(id);if(++writes===fail)throw Error("Interruption simulée");media.set(id,structuredClone(v));}};
   const ctx=vm.createContext(globals);
   vm.runInContext(code+"\nmediaTransaction=mediaTx;handoff=async (op,id)=>op==='get'?getTransfer():consume(id);loadProject();persist();",ctx);
   const evalx=x=>vm.runInContext(x,ctx);
-  return {ctx,evalx,element,storage,media,frames,transfer(v){transfer=v},getTransfer:()=>transfer,failAt:n=>{fail=n;writes=0},failPointer:value=>{failProjectWrite=value},step(ms){now+=ms;const callbacks=[...frames.values()];frames.clear();callbacks.forEach(f=>f(now));}};
+  return {ctx,evalx,element,storage,media,frames,transfer(v){transfer=v},getTransfer:()=>transfer,failAt:n=>{fail=n;writes=0},getReads:()=>reads,failPointer:value=>{failProjectWrite=value},step(ms){now+=ms;const callbacks=[...frames.values()];frames.clear();callbacks.forEach(f=>f(now));}};
 }
 const image=new Blob([Uint8Array.of(1,2,3)],{type:"image/png"}),clip=new Blob([Uint8Array.of(4,5,6)],{type:"video/mp4"}),voice=new Blob([Uint8Array.of(7,8,9)],{type:"audio/wav"});
 function same(actual,expected){return Promise.all([actual.arrayBuffer(),expected.arrayBuffer()]).then(([a,b])=>assert.deepEqual(Buffer.from(a),Buffer.from(b)))}
@@ -86,4 +86,25 @@ test("clip IA : échec du stockage préserve l'ancien clip et la scène",async()
  await assert.rejects(h.ctx.attachGeneratedClip(id,next),/Quota localStorage/);
  assert.equal(h.storage.get("video-studio-project"),original);assert.equal(h.evalx("scenes[0].clipKey"),"old-clip");assert.equal(h.media.size,1);
  await same(await h.ctx.imageDb("get","old-clip"),old);
+});
+
+test("2.0 : projet et onglet IA ne chargent pas les miniatures ni le lecteur",async()=>{
+ const h=harness();const before=h.getReads();h.ctx.window.studioActiveStep="project";
+ await h.ctx.renderScenes();assert.equal(h.getReads(),before);assert.equal(h.element("scene-list").children.length,0);
+ h.ctx.window.studioActiveStep="ai";await h.ctx.renderScenes();assert.equal(h.getReads(),before);
+ h.ctx.window.studioActiveStep="edit";await h.ctx.renderScenes();assert.equal(h.getReads()-before,3);
+});
+test("2.0 : la timeline déplace la scène entière et conserve les médias",async()=>{
+ const h=harness();await transfer(h,2);await h.ctx.importStorylab();
+ const id=h.evalx("scenes[0].id"),key=h.evalx("mediaKey(scenes[0],'clip')");
+ assert.equal(await h.ctx.moveSelectedScene(1),true);
+ assert.equal(h.evalx("selectedIndex"),1);assert.equal(h.evalx("scenes[1].id"),id);assert.equal(h.evalx("mediaKey(scenes[1],'clip')"),key);
+ await same(await h.evalx("readSceneMedia(scenes[1],'clip')"),clip);
+ assert.equal(JSON.parse(h.storage.get("video-studio-project")).scenes[1].id,id);
+ h.failPointer(true);await assert.rejects(h.ctx.moveSelectedScene(-1),/Quota localStorage/);assert.equal(h.evalx("selectedIndex"),1);assert.equal(h.evalx("scenes[1].id"),id);
+});
+test("2.0 : un résultat IA reçu dans une autre étape ne change pas la sélection",async()=>{
+ const h=harness();h.ctx.window.studioActiveStep="project";
+ await h.ctx.attachGeneratedClip(h.evalx("scenes[2].id"),clip,{preserveSelection:true});
+ assert.equal(h.evalx("selectedIndex"),0);assert.equal(h.evalx("scenes[2].hasClip"),true);
 });
