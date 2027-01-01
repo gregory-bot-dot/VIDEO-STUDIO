@@ -26,6 +26,22 @@ function updateGlobal(){
  $id("ai-global-status").textContent=$id("ai-status").textContent;
 }
 window.refreshVideoAIStatus=updateGlobal;
+window.videoAIWorking=()=>busy;
+window.resetVideoAIProject=()=>{
+  if(busy)return;
+  ++openEpoch;++imageEpoch;target=null;completed=false;clearImage();resetResult();
+  status("Sélectionne une scène du projet.");
+  if(window.studioActiveStep==="ai")window.selectVideoAIScene?.();else updateGlobal();
+};
+window.discardDeletedVideoJobs=(removed,retained)=>{
+  // Never clear a pending request belonging to a remaining project.
+  const sceneIds=new Set(removed.scenes.map(s=>s.id)),keep=new Set(retained.flatMap(p=>p.scenes.map(s=>s.id)));
+  try{for(let i=localStorage.length-1;i>=0;i--){
+    const key=localStorage.key(i);if(!key?.startsWith("video-studio.ai-job.v1."))continue;
+    const job=JSON.parse(localStorage.getItem(key)||"null");
+    if(job&&(job.projectId===removed.id||!job.projectId&&sceneIds.has(job.sceneId)&&!keep.has(job.sceneId)))localStorage.removeItem(key);
+  }}catch{}updateGlobal();
+};
 const currentScene=()=>scenes.find(s=>s.id===target?.id);
 function pendingKey(){return "video-studio.ai-job.v1."+authClient?.currentUser?.uid;}
 function getPending(){if(!authClient?.currentUser)return null;try{return JSON.parse(localStorage.getItem(pendingKey())||"null");}catch{return null;}}
@@ -118,9 +134,9 @@ function sync(){
  $id("ai-hf-token").disabled=busy;$id("ai-free").disabled=busy;
  $id("ai-generate").disabled=busy||!!p||!connected||!protocolReady||(wan&&!imageBlob);
  $id("ai-scene-select").disabled=busy;$id("ai-quota-refresh").disabled=busy;
- $id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title;
+ $id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title||!!(p?.projectId&&p.projectId!==projectId);
  $id("ai-abandon").hidden=!p||busy;
- if(p&&!busy&&p.sceneId!==target?.id)status("Une génération est en attente pour la scène « "+p.sceneTitle+" ». Sélectionne cette scène pour la récupérer.");
+ if(p&&!busy&&(p.sceneId!==target?.id||(p.projectId&&p.projectId!==projectId)))status("Une génération est en attente pour « "+p.sceneTitle+" ». Rouvre le projet et la scène d’origine pour la récupérer.");
  updateGlobal();
 }
 function resetResult(){
@@ -148,7 +164,7 @@ async function downloadAndAttach(p,url){
  const data=await r.blob();if(!data.size||data.size>25*1024*1024||!data.type.startsWith("video/mp4"))throw Error("Le fichier reçu n’est pas un MP4 valide.");
  const blob=new Blob([data],{type:"video/mp4"});
  const scene=currentScene();
- if(!scene||scene.id!==p.sceneId||scene.title!==p.sceneTitle||authClient?.currentUser?.uid!==p.owner)throw Error("La scène ou le compte a changé. Télécharge le clip manuellement.");
+ if(!scene||(p.projectId&&p.projectId!==projectId)||scene.id!==p.sceneId||scene.title!==p.sceneTitle||authClient?.currentUser?.uid!==p.owner)throw Error("La scène ou le compte a changé. Télécharge le clip manuellement.");
  if((scene.clipKey??null)!==p.oldClipKey||(scene.clipUrl??null)!==p.oldClipUrl)throw Error("Le clip de cette scène a changé. Télécharge le nouveau clip manuellement.");
  if(editorBusy()||playing)throw Error("Clip prêt à l’enregistrement. Termine l’édition ou arrête la lecture, puis récupère le résultat.");
  await attachGeneratedClip(scene.id,blob,{preserveSelection:window.studioActiveStep!=="ai"});putPending(null);completed=true;
@@ -156,12 +172,12 @@ async function downloadAndAttach(p,url){
  status("Clip ajouté à la scène et enregistré localement. Durée de la scène et voix conservées.");
 }
 async function generate(resume){
- if(busy||!authClient?.currentUser)return;
+ if(busy||editorBusy()||!authClient?.currentUser)return;
  busy=true;completed=false;sync();const secret=$id("ai-hf-token").value.trim(),owner=authClient.currentUser.uid;
  try{
   await checkProtocol();let p=getPending();
   if(resume){
-    if(!p||p.sceneId!==target?.id||p.sceneTitle!==target?.title||p.owner!==owner)throw Error("Ouvre la scène d’origine.");
+    if(!p||(p.projectId&&p.projectId!==projectId)||p.sceneId!==target?.id||p.sceneTitle!==target?.title||p.owner!==owner)throw Error("Ouvre la scène d’origine.");
     if(!p.url&&p.authenticated!==!!secret)throw Error("Utilise le même mode de connexion Hugging Face.");
   }else{
     if(p)throw Error("Une génération est déjà en attente.");
@@ -170,7 +186,7 @@ async function generate(resume){
     if(secret&&!$id("ai-free").checked)throw Error("Confirme ton compte Hugging Face gratuit.");
     const model=$id("ai-model").value,prompt=$id("ai-prompt").value.trim();if(!prompt)throw Error("Décris la vidéo.");
     status("Préparation du clip…");const image=model==="wan"?await encodeImage(imageBlob):undefined;
-    p={owner,sceneId:scene.id,sceneTitle:scene.title,model,authenticated:!!secret,oldClipKey:scene.clipKey??null,oldClipUrl:scene.clipUrl??null};
+    p={owner,projectId,sceneId:scene.id,sceneTitle:scene.title,model,authenticated:!!secret,oldClipKey:scene.clipKey??null,oldClipUrl:scene.clipUrl??null};
     // Save a pending marker BEFORE submission. A lost response must not trigger another GPU job.
     putPending({...p,uncertain:true});status("Envoi au générateur "+names[model]+"…");
     let started;
@@ -214,8 +230,8 @@ async function selectTarget(id,{force=false}={}){
    await initAuth();if(!protocolReady)await checkProtocol();
    if(epoch!==openEpoch)return;
    const pending=getPending();
-   if(pending?.sceneId===scene.id){$id("ai-model").value=pending.model;status(pending.url?"Clip prêt à enregistrer. Récupère le résultat précédent.":"Une génération précédente est en attente. Récupère-la sans relancer le GPU.");sync();}
-   else if(pending){status("Une génération est en attente pour la scène « "+pending.sceneTitle+" ». Sélectionne-la pour récupérer le clip.");}
+   if(pending?.sceneId===scene.id&&(!pending.projectId||pending.projectId===projectId)){$id("ai-model").value=pending.model;status(pending.url?"Clip prêt à enregistrer. Récupère le résultat précédent.":"Une génération précédente est en attente. Récupère-la sans relancer le GPU.");sync();}
+   else if(pending){status("Une génération est en attente pour la scène « "+pending.sceneTitle+" ». Rouvre le projet et sélectionne-la pour récupérer le clip.");}
    sync();void refreshQuota();
  }catch(e){if(epoch===openEpoch){status(e.message);sync();}}
 }

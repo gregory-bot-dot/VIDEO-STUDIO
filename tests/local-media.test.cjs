@@ -3,8 +3,10 @@ const assert=require("node:assert/strict");
 const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const original=fs.readFileSync(path.join(__dirname,"../app-v1.5.js"),"utf8");
 const code=original.replace("loadProject();void renderScenes();initStorylabImport();","");
-function harness(){
+function harness({fresh=false,legacyBackup=null}={}){
   const nodes=new Map(),storage=new Map(),media=new Map(),frames=new Map();let seq=0,now=0,transfer=null,writes=0,reads=0,fail=null,failProjectWrite=false;
+  if(!fresh)storage.set("video-studio-project",JSON.stringify({title:"Ancien projet",topic:"Sujet conservé",scenes:Array.from({length:5},(_,i)=>({id:"s"+(i+1),title:"Scène "+(i+1),narration:"Narration",duration:6}))}));
+  if(legacyBackup)storage.set("video-studio-previous-project",JSON.stringify(legacyBackup));
   function element(id){
     if(nodes.has(id))return nodes.get(id);
     const attrs=new Map(),handlers={};
@@ -13,7 +15,7 @@ function harness(){
     nodes.set(id,node);return node;
   }
   const doc={hidden:false,getElementById:element,createElement:n=>element("created"+(++seq)),addEventListener(){}};
-  const globals={document:doc,window:{addEventListener(){}},location:{hash:"",pathname:"/",search:""},history:{replaceState(){}},URL,URLSearchParams,crypto:global.crypto,Blob,ArrayBuffer,structuredClone,TextEncoder,TextDecoder,console,performance:{now:()=>now},requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq},cancelAnimationFrame:i=>frames.delete(i),
+  const globals={confirm:()=>true,document:doc,window:{addEventListener(){}},location:{hash:"",pathname:"/",search:""},history:{replaceState(){}},URL,URLSearchParams,crypto:global.crypto,Blob,ArrayBuffer,structuredClone,TextEncoder,TextDecoder,console,performance:{now:()=>now},requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq},cancelAnimationFrame:i=>frames.delete(i),
     localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>{if(failProjectWrite&&k==="video-studio-project")throw Error("Quota localStorage");storage.set(k,v)},removeItem:k=>storage.delete(k)},getTransfer:()=>structuredClone(transfer),consume:id=>{if(transfer?.id===id)transfer=null},
     mediaTx:async (op,id,v)=>{if(op==="get"){reads++;return structuredClone(media.get(id));}if(op==="delete")return media.delete(id);if(++writes===fail)throw Error("Interruption simulée");media.set(id,structuredClone(v));}};
   const ctx=vm.createContext(globals);
@@ -107,4 +109,37 @@ test("2.0 : un résultat IA reçu dans une autre étape ne change pas la sélect
  const h=harness();h.ctx.window.studioActiveStep="project";
  await h.ctx.attachGeneratedClip(h.evalx("scenes[2].id"),clip,{preserveSelection:true});
  assert.equal(h.evalx("selectedIndex"),0);assert.equal(h.evalx("scenes[2].hasClip"),true);
+});
+
+test("2.1 : nouveau projet réellement vide, sujet et titre sans texte prérempli",async()=>{
+ const h=harness({fresh:true});
+ assert.equal(h.element("project-topic").value,"");assert.equal(h.element("project-title").value,"");assert.equal(h.evalx("scenes.length"),1);
+ h.element("project-topic").value="Ma première idée";h.evalx("persist()");
+ await h.ctx.newProject();assert.equal(h.element("project-topic").value,"");assert.equal(h.evalx("archivedProjects.length"),1);
+ await h.ctx.openSavedProject(h.evalx("archivedProjects[0].id"));assert.equal(h.element("project-topic").value,"Ma première idée");
+});
+test("2.1 : plusieurs projets importés conservés après rechargement et suppression ciblée",async()=>{
+ const h=harness();
+ await transfer(h,2);await h.ctx.importStorylab();const first=h.evalx("projectId"),firstKey=h.evalx("mediaKey(scenes[0],'clip')");
+ await h.ctx.newProject();h.element("project-title").value="Autre";h.evalx("persist()");
+ await transfer(h,2);await h.ctx.importStorylab();const active=h.evalx("projectId"),activeKey=h.evalx("mediaKey(scenes[0],'clip')");
+ h.evalx("loadProject()");assert.equal(h.evalx("archivedProjects.length"),3);
+ await h.ctx.deleteSavedProject(first);assert.equal(h.evalx("projectId"),active);assert.equal(h.media.has(firstKey),false);assert.equal(h.media.has(activeKey),true);
+ await h.ctx.deleteSavedProject(active);assert.equal(h.element("project-title").value,"Autre");assert.equal(h.media.has(activeKey),false);
+ h.evalx("loadProject()");assert.equal(h.evalx("archivedProjects.length"),1);
+});
+test("2.1 : migration de l’ancien brouillon, annulation et refus de suppression pendant une génération",async()=>{
+ const h=harness({legacyBackup:{title:"Brouillon",topic:"Sauvegarde",scenes:[{id:"s1",title:"Scène partagée",narration:"",duration:6}]}});
+ assert.equal(h.evalx("archivedProjects.length"),1);const id=h.evalx("archivedProjects[0].id");
+ await h.ctx.imageDb("put","s1",image);
+ h.ctx.confirm=()=>false;assert.equal(await h.ctx.deleteSavedProject(id),false);
+ h.ctx.confirm=()=>true;h.ctx.window.videoAIWorking=()=>true;assert.equal(await h.ctx.deleteSavedProject(id),false);
+ h.ctx.window.videoAIWorking=()=>false;await h.ctx.deleteSavedProject(id);
+ assert.equal(h.evalx("archivedProjects.length"),0);assert.equal(h.media.has("s1"),true);
+});
+test("2.1 : refus de stockage préserve les projets, suppression du dernier revient à un projet vierge",async()=>{
+ const h=harness();const id=h.evalx("projectId"),before=h.storage.get("video-studio-project");
+ h.failPointer(true);assert.equal(await h.ctx.deleteSavedProject(id),false);assert.equal(h.storage.get("video-studio-project"),before);
+ h.failPointer(false);assert.equal(await h.ctx.deleteSavedProject(id),true);
+ assert.equal(h.element("project-topic").value,"");assert.notEqual(h.evalx("projectId"),id);h.evalx("loadProject()");assert.equal(h.element("project-topic").value,"");
 });
