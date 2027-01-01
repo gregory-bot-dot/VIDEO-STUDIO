@@ -31,3 +31,4 @@
 .stock-card img,.stock-card video{width:100%;height:160px;object-fit:contain;background:#111;border-radius:8px}
 .stock-card .stock-actions{display:flex;flex-wrap:wrap;gap:8px}.stock-card a{overflow-wrap:anywhere}
 #stock-credits{padding-left:20px;overflow-wrap:anywhere}
+.scene-advice{margin:12px 0}.scene-advice .button{margin-top:8px}.scene-advice p{margin:6px 0}.preview-image{transform-origin:center center}

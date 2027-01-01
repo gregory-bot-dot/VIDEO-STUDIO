@@ -4,7 +4,7 @@
 const el=id=>document.getElementById(id);
 const canvas=el("export-canvas"),button=el("export-mp4"),cancel=el("export-cancel"),download=el("export-file");
 const W=720,H=1280,FPS=24,MAX_BYTES=100*1024*1024,MAX_SECONDS=180;
-let running=false,cancelled=false,outputUrl="",recording=null;
+let running=false,cancelled=false,outputUrl="",recording=null,subtitleUrl="",cueCache=new WeakMap();
 window.studioExportWorking=()=>running;
 function supportedMime(){
  if(typeof MediaRecorder!=="function"||typeof canvas?.captureStream!=="function")return "";
@@ -14,8 +14,8 @@ function supportedMime(){
 const progress=message=>{el("export-status").textContent=message;};
 function check(){if(cancelled||document.hidden)throw Error("Export interrompu. Garde Video Studio visible et l’écran allumé.");}
 function releaseOutput(){if(outputUrl)URL.revokeObjectURL(outputUrl);outputUrl="";download.hidden=true;download.removeAttribute("href");}
-window.resetStudioExport=()=>{if(!running){releaseOutput();el("export-progress").hidden=true;if(supportedMime())progress("Prêt pour le rendu de ce projet.");}};
-function active(value){running=value;button.disabled=value||!supportedMime();cancel.hidden=!value;el("export-subtitles").disabled=value;el("export-fit").disabled=value;el("export-motion").disabled=value;controls();}
+window.resetStudioExport=()=>{if(!running){releaseOutput();if(subtitleUrl)URL.revokeObjectURL(subtitleUrl);subtitleUrl="";el("export-progress").hidden=true;if(supportedMime())progress("Prêt pour le rendu de ce projet.");}};
+function active(value){running=value;button.disabled=value||!supportedMime();cancel.hidden=!value;el("export-subtitles").disabled=value;el("export-srt").disabled=value;el("export-fit").disabled=value;el("export-motion").disabled=value;controls();}
 function onceEvent(target,event,errorEvent="error",timeout=12000){
  return new Promise((resolve,reject)=>{
   const finish=(error)=>{clearTimeout(timer);target.removeEventListener(event,onReady);target.removeEventListener(errorEvent,onError);error?reject(error):resolve();};
@@ -44,15 +44,17 @@ function wrap(ctx,text,width){const lines=[];let line="";for(const word of Strin
 function draw(ctx,scene,img,clip,elapsed,duration,subtitles,cover,motion="none"){
  ctx.fillStyle="#101321";ctx.fillRect(0,0,W,H);
  const source=clip&&clip.readyState>=2?clip:img;
- if(source){const iw=source.videoWidth||source.naturalWidth,ih=source.videoHeight||source.naturalHeight;if(iw&&ih)ctx.drawImage(source,...(source===clip?fitRect(iw,ih,cover):imageMotionRect(iw,ih,cover,motion,elapsed/duration)));}
+ if(source){const iw=source.videoWidth||source.naturalWidth,ih=source.videoHeight||source.naturalHeight;if(iw&&ih)ctx.drawImage(source,...(source===clip?fitRect(iw,ih,cover):imageMotionRect(iw,ih,cover,motion==="auto"?(window.StudioAssist?.motionFor(scene,iw,ih)||"zoom"):motion,elapsed/duration)));}
  if(!source){
   ctx.fillStyle="#f1f3fc";ctx.font="bold 44px system-ui, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
   const lines=wrap(ctx,scene.title||"Scène",W-120);lines.forEach((line,i)=>ctx.fillText(line,W/2,H*.43+(i-(lines.length-1)/2)*54,W-120));
  }
  if(subtitles&&(scene.subtitle||scene.narration)){
   ctx.font="bold 35px system-ui, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
-  const lines=wrap(ctx,scene.subtitle||scene.narration,W-100),pages=Math.ceil(lines.length/4),page=Math.min(pages-1,Math.floor(elapsed/duration*pages));
-  const shown=lines.slice(page*4,page*4+4),height=shown.length*45+36,y=H-140-height;
+  const assist=window.StudioAssist;
+  if(assist&&!cueCache.has(scene))cueCache.set(scene,assist.cues(scene));
+  const caption=assist?assist.captionAt(cueCache.get(scene),elapsed/1000):(scene.subtitle||scene.narration);
+  const shown=wrap(ctx,caption,W-100),height=shown.length*45+36,y=H-140-height;
   ctx.fillStyle="rgba(0,0,0,.76)";ctx.fillRect(28,y,W-56,height);ctx.fillStyle="#fff";shown.forEach((line,i)=>ctx.fillText(line,W/2,y+26+i*45,W-84));
  }
 }
@@ -131,8 +133,17 @@ async function start(){
  }
 }
 function requestStop(){cancelled=true;if(recording&&recording.state!=="inactive")try{recording.stop();}catch{}progress("Arrêt demandé…");}
+el("export-srt").addEventListener("click",()=>{
+ if(running||editorBusy()||!window.StudioAssist)return;
+ const snapshot=projectSnapshot(),srt=window.StudioAssist.srt(snapshot.scenes);
+ if(!srt){el("srt-status").textContent="Ajoute une narration ou des sous-titres dans le storyboard.";return;}
+ if(subtitleUrl)URL.revokeObjectURL(subtitleUrl);
+ subtitleUrl=URL.createObjectURL(new Blob([srt],{type:"text/plain;charset=utf-8"}));
+ const a=document.createElement("a");a.href=subtitleUrl;a.download=(snapshot.title.replace(/[\\/:*?"<>|\x00-\x1f]/g,"").trim().slice(0,80)||"Video Studio")+".srt";
+ document.body.append(a);a.click();a.remove();el("srt-status").textContent="Fichier SRT préparé. Les temps sont estimés à partir du texte et de la durée des scènes.";
+});
 button.addEventListener("click",()=>void start());cancel.addEventListener("click",requestStop);
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&running)requestStop();});
 if(!supportedMime()){button.disabled=true;progress("Export MP4 direct non pris en charge par ce navigateur. Essaie Safari récent sur iPhone ou Mac.");}
-window.addEventListener("pagehide",()=>{if(running)cancelled=true;releaseOutput();});
+window.addEventListener("pagehide",()=>{if(running)cancelled=true;releaseOutput();if(subtitleUrl)URL.revokeObjectURL(subtitleUrl);});
 })();

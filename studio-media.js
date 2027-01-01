@@ -4,7 +4,7 @@
  const $=id=>document.getElementById(id);
  if(!$("stock-panel"))return;
  const {wavDuration,mp4Header}=helpers;
- let working=false,currentKey="",stockItems=[],voiceBlob=null,voiceUrl="",voiceSeconds=0,voiceRecord=null,activeTab="ai";
+ let working=false,currentKey="",stockItems=[],voiceBlob=null,voiceUrl="",voiceSeconds=0,voiceRecord=null,activeTab="ai",planAdvice=null,recommendedSource="stock";
  const keys=new Map();
  const USER_CACHE="video-studio.stock-cache.v1",VOICE_PENDING="video-studio.voice-pending.v1.";
  const scene=()=>window.videoStudioMediaScene?.();
@@ -56,15 +56,59 @@
   const p=$("stock-provider").value;$("stock-key").value=keys.get(p)||"";stockItems=[];renderStock();stockStatus("Recherche "+providerName(p)+".");
  };
  $("stock-key").oninput=()=>keys.set($("stock-provider").value,$("stock-key").value.trim());
+ async function searchBank(p,q,orientation){
+  const k=cacheID(p,q,orientation),prior=cached(k);
+  const data=prior?{...prior,cached:true}:await(await request("stock/search",{provider:p,query:q,orientation,key:keys.get(p)||""})).json();
+  if(!Array.isArray(data.items))throw Error("Résultat de recherche invalide.");
+  if(!prior)cachePut(k,data);return data;
+ }
+ const sourceNames={stock:"Vidéos libres",ai:"Clip IA",image:"Illustration animée",keep:"Clip existant"};
+ function renderAdvice(s){
+  const a=window.StudioAssist.recommendation(s),validPlan=planAdvice&&planAdvice.signature===JSON.stringify([s?.title,s?.visual,s?.narration]);
+  const preferred=validPlan&&a.source!=="keep"&&(planAdvice.source!=="image"||window.StudioAssist.hasImage(s))?planAdvice.source:a.source;
+  recommendedSource=preferred;
+  $("scene-advice-label").textContent="Source conseillée : "+sourceNames[preferred];
+  $("scene-advice-action").textContent={stock:"Rechercher les plans adaptés",ai:"Préparer un clip IA",image:"Voir l’animation locale",keep:"Voir le clip existant"}[preferred];
+  $("scene-search").hidden=preferred==="stock";
+  $("scene-advice-text").textContent=preferred===a.source?a.reason:"Proposition de l’IA selon le contenu. Aucun changement de média sans ta validation.";
+ }
+ $("scene-advice-action").onclick=()=>{
+  if(working||editorBusy()||window.videoStudioMediaBlocked?.()||!scene())return;
+  if(recommendedSource==="stock"){void $("scene-search").onclick();return;}
+  if(recommendedSource==="ai"){selectTab("ai");$("ai-form").scrollIntoView?.({block:"start"});return;}
+  const index=scenes.findIndex(s=>s.id===scene()?.id);if(index>=0){window.goStudioStep?.("edit");void selectScene(index);}
+ };
+ $("scene-search").onclick=async()=>{
+  if(blocked())return;
+  const c=context(),s=scene(),signature=JSON.stringify([s.title,s.visual,s.narration]),unchanged=()=>matches(c)&&JSON.stringify([scene()?.title,scene()?.visual,scene()?.narration])===signature;
+  selectTab("stock");work(true);stockStatus("Préparation des mots-clés de la scène…");
+  try{
+   let q=window.StudioAssist.localQuery(s),local=true;
+   try{const plan=window.StudioAssist.parsePlan(await window.videoStudioPlanRequest(window.StudioAssist.planMessages(s,projectSnapshot().topic)));if(!unchanged())return;q=plan.query;planAdvice={...plan,signature};local=false;renderAdvice(s);}catch{}
+   if(!unchanged())return;
+   if(!q){stockStatus("Ajoute une description de la scène ou des mots-clés.");return;}
+   $("stock-query").value=q;const orientation=$("stock-portrait").checked?"portrait":"all";
+   stockStatus("Recherche Pexels et Pixabay : "+q+"…");
+   const providers=["pexels","pixabay"],results=await Promise.allSettled(providers.map(p=>searchBank(p,q,orientation)));
+   if(!unchanged())return;
+   const items=[],messages=[];let needsKey=false;
+   for(const [i,r] of results.entries()){
+    if(r.status==="fulfilled"){items.push(...r.value.items);messages.push(providerName(providers[i])+" : "+r.value.items.length+" résultat(s)"+(r.value.cached?" (cache)":r.value.quota?.remaining!=null?" ("+r.value.quota.remaining+" requêtes restantes)":""));}
+    else{if(r.reason?.code==="KEY_REQUIRED")needsKey=true;messages.push(providerName(providers[i])+" : "+(r.reason?.message||"indisponible"));}
+   }
+   if(results.some(r=>r.status==="fulfilled")){stockItems=items;renderStock();}
+   if(needsKey)$("stock-credentials").open=true;
+   stockStatus((local?"Mots-clés locaux (IA texte indisponible). ":"Mots-clés proposés par l’IA. ")+messages.join(" · ")+". Choisis un clip ou modifie les mots-clés.");
+  }catch(e){if(unchanged())stockStatus(e.message);}
+  finally{work(false);}
+ };
  $("stock-form").addEventListener("submit",async e=>{
   e.preventDefault();if(blocked())return;
   const c=context(),p=$("stock-provider").value,q=$("stock-query").value.trim(),orientation=$("stock-portrait").checked?"portrait":"all";
   if(!q){stockStatus("Indique des mots-clés.");return;}
-  const cacheKey=cacheID(p,q,orientation),prior=cached(cacheKey);work(true);stockStatus("Recherche "+providerName(p)+"…");
+  work(true);stockStatus("Recherche "+providerName(p)+"…");
   try{
-   const data=prior?{...prior,cached:true}:await(await request("stock/search",{provider:p,query:q,orientation,key:keys.get(p)||""})).json();
-   if(!Array.isArray(data.items))throw Error("Résultat de recherche invalide.");
-   if(!prior)cachePut(cacheKey,data);
+   const data=await searchBank(p,q,orientation);
    if(!matches(c))return;stockItems=data.items;renderStock();
    const q=data.quota;
    stockStatus(stockItems.length+" vidéo(s) compatible(s)"+(data.cached?" · résultats en cache (24 h)":q?.remaining!=null?" · "+q.remaining+" requêtes restantes":"")+(stockItems.length?"":" · essaie d'autres mots-clés ou désactive le filtre vertical")+".");
@@ -86,8 +130,8 @@
   }catch(e){stockStatus(e.message+" Le clip précédent reste intact.");}finally{work(false);}
  }
  function showVoice(b,p,seconds){
-  closeVoice();voiceBlob=b;voiceRecord=p;voiceSeconds=seconds;voiceUrl=URL.createObjectURL(b);$("voice-result").src=voiceUrl;$("voice-result-panel").hidden=false;$("voice-fit").checked=false;
-  voiceStatus("Voix prête · "+seconds.toFixed(1)+" s"+(seconds>Number(scene()?.duration)?" · dépasse la durée de la scène, adapte-la si nécessaire.":". Écoute puis valide."));
+  closeVoice();voiceBlob=b;voiceRecord=p;voiceSeconds=seconds;voiceUrl=URL.createObjectURL(b);$("voice-result").src=voiceUrl;$("voice-result-panel").hidden=false;$("voice-fit").checked=true;
+  voiceStatus("Voix prête · "+seconds.toFixed(1)+" s. Écoute puis valide : la durée sera adaptée à la voix si l’option reste cochée.");
  }
  async function retrieveVoice(p,c){
   if(!p.url){if(!p.event_id)throw Error("Aucun identifiant de suivi reçu. Abandonne le suivi seulement si nécessaire.");voiceStatus("Synthèse vocale gratuite en cours…");const result=await(await request("voice/result",{event_id:p.event_id})).json();if(!matches(c))throw Error("Scène modifiée.");p={...p,url:result.url};writePending(p,c);}
@@ -121,7 +165,7 @@
   const s=scene(),p=voiceRecord;
   if(String(s.narration||"").trim()!==p.text||(s.voiceKey??null)!==p.oldVoice){voiceStatus("La narration ou la voix précédente a changé. Aucun remplacement.");return;}
   if((s.hasVoice||s.voiceKey)&&!confirm("Remplacer la voix de cette scène ?"))return;
-  const duration=$("voice-fit").checked&&voiceSeconds>Number(s.duration)?Math.ceil(voiceSeconds*10)/10:null;
+  const duration=$("voice-fit").checked?window.StudioAssist.voiceFit(voiceSeconds):null;
   work(true);try{
    await attachGeneratedVoice(s.id,voiceBlob,{preserveSelection:window.studioActiveStep!=="ai",duration});writePending(null);closeVoice();voiceStatus("Voix off enregistrée dans la scène"+(duration?" · durée adaptée à "+duration+" s.":"."));
   }catch(e){voiceStatus(e.message+" La voix précédente reste intacte.");}finally{work(false);}
@@ -138,8 +182,8 @@
  window.refreshStockCredits=refreshCredits;
  window.refreshStudioMedia=()=>{
   const c=context(),s=scene(),key=JSON.stringify(c);
-  if(currentKey!==key&&!working){currentKey=key;stockItems=[];renderStock();closeVoice();$("stock-query").value=String(s?.visual||s?.title||"").slice(0,100);stockStatus("Recherche par mots-clés, puis choisis un clip.");voiceStatus("Aucune voix générée pour cette sélection.");}
-  const p=pending(),disabled=blocked();$("voice-scene-text").textContent=s?.narration||"Ajoute une narration dans le storyboard.";
+  if(currentKey!==key&&!working){currentKey=key;planAdvice=null;stockItems=[];renderStock();closeVoice();$("stock-query").value=String(s?.visual||s?.title||"").slice(0,100);stockStatus("Recherche par mots-clés, puis choisis un clip.");voiceStatus("Aucune voix générée pour cette sélection.");}
+  const p=pending(),disabled=blocked();renderAdvice(s);$("scene-search").disabled=disabled;$("scene-advice-action").disabled=working||editorBusy()||!!window.videoStudioMediaBlocked?.()||!s||(recommendedSource==="stock"&&disabled);$("voice-scene-text").textContent=s?.narration||"Ajoute une narration dans le storyboard.";
   $("stock-search").disabled=disabled;$("stock-provider").disabled=working;$("stock-query").disabled=working;$("stock-key").disabled=working;$("stock-portrait").disabled=working;
   for(const button of $("stock-results").querySelectorAll(".stock-use"))button.disabled=disabled;
   $("voice-generate").disabled=disabled||!!p||!String(s?.narration||"").trim();

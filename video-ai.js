@@ -1,7 +1,7 @@
 // Video Studio owns the scene workflow. AI Hub provides only authenticated generation.
 (()=>{"use strict";
 const API="https://ai-hub-proxy.pasquet-gregory.workers.dev/api/v1/video";
-const HOSTS={ltx:"https://lightricks-ltx-2-5.hf.space",wan:"https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space","wan-preview":"https://r3gm-wan2-2-fp8da-aoti-preview.hf.space","ltx-distilled":"https://lightricks-ltx-video-distilled.hf.space","wan-fast":"https://multimodalart-wan2-1-fast.hf.space"};
+const HOSTS={ltx:"https://lightricks-ltx-2-5.hf.space",wan:"https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space","wan-preview":"https://r3gm-wan2-2-fp8da-aoti-preview.hf.space","ltx-distilled":"https://lightricks-ltx-video-distilled.hf.space","wan-fast":"https://multimodalart-wan2-1-fast.hf.space","ltx-optimized":"https://deeprat-ltx-video-zerogpu-optimized.hf.space"};
 const connectionConfig = {
   apiKey: "AIzaSyBoQx6QYbwOY6flVMEdPx4fp_7hWb40NDg",
   authDomain: "ai-hub-security-5c5a2.firebaseapp.com",
@@ -10,7 +10,7 @@ const connectionConfig = {
   messagingSenderId: "1009066593944",
   appId: "1:1009066593944:web:01df0dd204fe5a2c0acaed"
 };
-const names={ltx:"LTX 2.5",wan:"Wan 2.2","wan-preview":"Wan 2.2 Preview (bêta)","ltx-distilled":"LTX 0.9.8 Distilled (bêta)","wan-fast":"Wan 2.1 Fast (bêta)"};
+const names={ltx:"LTX 2.5",wan:"Wan 2.2","wan-preview":"Wan 2.2 Preview (bêta)","ltx-distilled":"LTX 0.9.8 Distilled (bêta)","wan-fast":"Wan 2.1 Fast (bêta)","ltx-optimized":"LTX 0.9.8 Optimisé (bêta)"};
 const {duration:clipDuration,maxDuration,imageModel,buildMessages,accept,addMotion}=window.VideoPrompt;
 const $id=id=>document.getElementById(id);
 const dialog=$id("video-ai-dialog"),form=$id("ai-form");
@@ -99,6 +99,17 @@ window.videoStudioMediaRequest=async(route,body)=>{
  const r=await fetch(API.replace(/\/video$/,"/studio")+"/"+route,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},body:JSON.stringify(body)});
  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(d.error||"HTTP "+r.status);error.httpStatus=r.status;error.code=d.code;throw error;}return r;
 };
+// Text-only suggestions use the existing confirmed Free Workers AI path, never a paid fallback.
+window.videoStudioPlanRequest=async messages=>{
+ const user=authClient?.currentUser;if(!user)throw Error("Connecte ton compte AI Hub.");
+ const response=await fetch(API.replace(/\/api\/v1\/video$/,"/"),{
+  method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},
+  body:JSON.stringify({provider:"cloudflare",model:"@cf/meta/llama-3.3-70b-instruct-fp8-fast",mode:"auto",stream:false,systemPrompt:messages[0].content,messages:[messages[1]]}),
+  signal:AbortSignal.timeout?.(25000)
+ });
+ if(!response.ok||response.headers.get("X-AI-HUB-Provider")!=="cloudflare"||response.headers.get("X-AI-HUB-Fallback")!=="false")throw Error("Fournisseur texte gratuit non confirmé.");
+ const data=await response.json();return data?.choices?.[0]?.message?.content;
+};
 window.refreshVideoAIControls=sync;
 function showQuota(q){
  quotaExhausted=q.remaining===0;
@@ -159,7 +170,7 @@ function sync(){
  $id("ai-generate").disabled=busy||optimizing||window.studioMediaWorking?.()||!!p||!connected||!protocolReady||quotaExhausted||!availableModels.has(model)||(wan&&!imageBlob);
  $id("ai-optimize").disabled=busy||optimizing||window.studioMediaWorking?.()||!!p||!connected||!currentScene();
  $id("ai-optimize").textContent=optimizing?"Préparation en cours…":"Préparer la description avec l’IA";
- $id("ai-model-note").textContent=!["ltx","wan"].includes(model)?"Bêta : Space public, même quota GPU. Premier clip à valider."+(model==="ltx-distilled"?" Réservation GPU annoncée : 60 s.":model==="wan-fast"?" Réservation GPU annoncée : 60 à 75 s.":"")+" Aucun basculement automatique.":"";
+ $id("ai-model-note").textContent=!["ltx","wan"].includes(model)?"Bêta : Space public, même quota GPU. Premier clip à valider."+(model==="ltx-distilled"?" Réservation GPU annoncée : 60 s.":model==="wan-fast"?" Réservation GPU annoncée : 60 à 75 s.":model==="ltx-optimized"?" Variante 384 × 672, réservation GPU estimée : 30 à 86 s.":"")+" Aucun basculement automatique.":"";
  durationNote();
  $id("ai-scene-select").disabled=busy||!!window.studioMediaWorking?.();$id("ai-quota-refresh").disabled=busy;$id("ai-diagnostic").disabled=busy||diagnosticBusy||!connected||!protocolReady||!diagnostics;renderLastAttempt();
  $id("ai-resume").textContent=p?.url?"Récupérer le MP4 (sans recalcul)":"Reprendre le suivi (sans recalcul)";$id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title||!!(p?.projectId&&p.projectId!==projectId);
@@ -207,7 +218,7 @@ async function receive(p,secret){
      err.failureCode=failure.code;throw err;
    }
    if(event==="complete"){
-     const output=JSON.parse(data),url=allowedMP4((p.model==="wan-preview"?output?.[1]?.url:["ltx-distilled","wan-fast"].includes(p.model)?output?.[0]?.video?.url:output?.[0]?.url),p.model);
+     const output=JSON.parse(data),url=allowedMP4((p.model==="wan-preview"?output?.[1]?.url:["ltx-distilled","wan-fast","ltx-optimized"].includes(p.model)?output?.[0]?.video?.url:output?.[0]?.url),p.model);
      if(!url)throw Error("Résultat reçu, mais aucun lien MP4 reconnu. Le suivi est conservé.");
      return url;
    }
