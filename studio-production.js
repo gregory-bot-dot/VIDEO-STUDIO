@@ -12,7 +12,7 @@
  function commitScenes(next){const old=scenes,oldIndex=selectedIndex;scenes=next;selectedIndex=Math.min(oldIndex,scenes.length-1);try{persist();}catch(e){scenes=old;selectedIndex=oldIndex;throw e;}void renderScenes();}
  function updateScene(id,fn){const i=scenes.findIndex(s=>s.id===id);if(i<0)throw Error("La scène n’existe plus.");commitScenes(scenes.map((s,j)=>j===i?fn(s):s));}
  function withPlan(s,choice,force=false){const prior=P.currentPlan(s,topic());if(prior&&!force)return s;const plan=P.localPlan(s,topic(),choice);const same=prior&&P.planToken(prior)===P.planToken(plan);return {...s,productionPlan:plan,...(!same?{planApproved:null,reviewApproved:null}:{})};}
- function statusFor(s){const p=P.currentPlan(s,topic()),accepted=P.planApproved(s,topic()),reviewed=P.reviewed(s,topic(),projectCaptions);return {p,accepted,reviewed,label:reviewed?"Scène validée":accepted?"Plan validé · médias à vérifier":p?"Plan proposé":"À préparer"};}
+ function statusFor(s){const p=P.currentPlan(s,topic()),accepted=P.planApproved(s,topic()),reviewed=P.reviewed(s,topic(),projectCaptions,projectSnapshot().format);return {p,accepted,reviewed,label:reviewed?"Scène validée":accepted?"Plan validé · médias à vérifier":p?"Plan proposé":"À préparer"};}
  const node=(type,cls,value)=>{const d=document.createElement(type);if(cls)d.className=cls;if(value!==undefined)d.textContent=value;return d;};
  function button(label,fn,primary=false,disabled=false){const b=node("button","button "+(primary?"button-primary":"button-secondary"),label);b.type="button";b.disabled=!!disabled;b.onclick=fn;return b;}
  function renderProposal(){
@@ -25,7 +25,7 @@
   const p=projectSnapshot(),statuses=scenes.map(statusFor),empty=scenes.length===1&&P.blankScene(scenes[0])&&!p.source,isBlank=P.canPropose(p),anyPlan=scenes.some(s=>s.productionPlan),count=statuses.filter(s=>s.reviewed).length,accepted=statuses.filter(s=>s.accepted).length;
   if(lastProject!==projectId){lastProject=projectId;proposal=null;setStatus("Prêt.");$("production-connect").hidden=true;}
   const disabled=!!blocked(),index=selectedIndex,ai=window.videoStudioMediaScene?.(),aiIndex=scenes.findIndex(s=>s.id===ai?.id);
-  const key=JSON.stringify([projectId,topic(),statuses,scenes.map(s=>[s.id,s.title,s.duration,s.visual,s.hasImage,s.imageKey,s.imageUrl,s.hasClip,s.clipKey,s.clipUrl,s.hasVoice,s.voiceKey]),projectCaptions,index,aiIndex,isBlank,working,disabled,window.studioActiveStep,!!proposal]);
+  const key=JSON.stringify([projectId,topic(),statuses,scenes.map(s=>[s.id,s.title,s.duration,s.visual,s.hasImage,s.imageKey,s.imageUrl,s.hasClip,s.clipKey,s.clipUrl,s.hasVoice,s.voiceKey]),projectCaptions,projectSnapshot().format,index,aiIndex,isBlank,working,disabled,window.studioActiveStep,!!proposal]);
   if(!force&&renderKey===key)return;renderKey=key;
   $("production-create").hidden=!empty;$("production-story").disabled=disabled||!isBlank;
   $("production-plan-controls").hidden=empty;
@@ -56,7 +56,7 @@
   const st=aiIndex>=0?statuses[aiIndex]:null;$("production-ai-guide").hidden=!st||!anyPlan;$("production-ai-label").textContent=st?"Scène "+(aiIndex+1)+" · "+st.label:"";
   $("production-ai-next").textContent=st?.accepted?"Vérifier cette scène au montage":"Voir et valider le plan";
   $("production-ai-next").disabled=disabled;
-  const selected=statuses[index];$("production-review-status").textContent=selected?selected.reviewed?"Scène validée. Toute modification du média, du texte, de la durée ou du style demande une nouvelle vérification.":selected.accepted?"Relis le montage, écoute la voix et valide cette scène.":"Prépare puis valide le plan dans Storyboard.":"Aucune scène.";
+  const selected=statuses[index];$("production-review-status").textContent=selected?selected.reviewed?"Scène validée. Toute modification du média, du texte, de la durée, du format ou du style demande une nouvelle vérification.":selected.accepted?"Relis le montage, écoute la voix et valide cette scène.":"Prépare puis valide le plan dans Storyboard.":"Aucune scène.";
   $("production-review-button").textContent=selected?.reviewed?"Annuler la validation":selected?.accepted?"Valider cette scène":"Ouvrir le plan";
   $("production-review-button").disabled=disabled||!selected;
   $("production-next-review").disabled=disabled||count===scenes.length;
@@ -112,26 +112,26 @@
  $("production-connect").onclick=()=>window.goStudioStep?.("ai");
  function goReview(i){window.goStudioStep?.("edit");void selectScene(i);}
  function nextReview(){
-  if(blocked())return;const i=scenes.findIndex((s,j)=>j>selectedIndex&&!P.reviewed(s,topic(),projectCaptions));const first=i>=0?i:scenes.findIndex(s=>!P.reviewed(s,topic(),projectCaptions));if(first>=0)goReview(first);
+  if(blocked())return;const i=scenes.findIndex((s,j)=>j>selectedIndex&&!P.reviewed(s,topic(),projectCaptions,projectSnapshot().format));const first=i>=0?i:scenes.findIndex(s=>!P.reviewed(s,topic(),projectCaptions,projectSnapshot().format));if(first>=0)goReview(first);
  }
  $("production-ai-next").onclick=()=>{const s=window.videoStudioMediaScene?.(),i=scenes.findIndex(a=>a.id===s?.id);if(i>=0&&P.planApproved(s,topic()))goReview(i);else window.goStudioStep?.("storyboard");};
  $("production-review-button").onclick=()=>{
   if(blocked())return;const s=selectedCard();if(!s)return;
   if(!P.planApproved(s,topic())){window.goStudioStep?.("storyboard");return;}
   try{
-   if(P.reviewed(s,topic(),projectCaptions)){updateScene(s.id,x=>({...x,reviewApproved:null}));return;}
+   if(P.reviewed(s,topic(),projectCaptions,projectSnapshot().format)){updateScene(s.id,x=>({...x,reviewApproved:null}));return;}
    const warnings=[];if(!A.hasClip(s)&&!A.hasImage(s)&&!previewHasImage)warnings.push("pas de média visuel (titre seul)");
    if(s.narration&&!s.hasVoice&&!s.voiceKey)warnings.push("narration sans voix off");
    if(!prepared){$("production-review-status").textContent="Attends que l’aperçu soit chargé.";return;}
    if((A.hasClip(s)&&!video.hasAttribute("src"))||(!A.hasClip(s)&&A.hasImage(s)&&!previewHasImage)||((s.hasVoice||s.voiceKey)&&!voice.hasAttribute("src"))){$("production-review-status").textContent="Un média annoncé est indisponible. Réimporte-le avant de valider la scène.";return;}
    if(!confirm("Valider cette scène après avoir vérifié son aperçu ?"+(warnings.length?" Attention : "+warnings.join(" ; ")+".":"")))return;
-   updateScene(s.id,x=>({...x,reviewApproved:P.reviewBasis(x,topic(),projectCaptions)}));
+   updateScene(s.id,x=>({...x,reviewApproved:P.reviewBasis(x,topic(),projectCaptions,projectSnapshot().format)}));
   }catch(e){$("production-review-status").textContent=e.message;}
  };
  $("production-next-review").onclick=nextReview;$("production-export-review").onclick=nextReview;
  // Never silently block legacy manual projects, but require an explicit draft
  // confirmation for a guided project that still has unreviewed scenes.
- window.confirmStudioExport=()=>{if(!scenes.some(s=>s.productionPlan))return true;const n=scenes.filter(s=>!P.reviewed(s,topic(),projectCaptions)).length;return !n||confirm(n+" scène(s) ne sont pas validées. Exporter un brouillon non validé ?");};
+ window.confirmStudioExport=()=>{if(!scenes.some(s=>s.productionPlan))return true;const n=scenes.filter(s=>!P.reviewed(s,topic(),projectCaptions,projectSnapshot().format)).length;return !n||confirm(n+" scène(s) ne sont pas validées. Exporter un brouillon non validé ?");};
  window.applyStudioCaptionPreview=()=>{
   const d=P.captionDesign(projectCaptions),key=JSON.stringify(d);if(key===appearanceKey)return;appearanceKey=key;
   const sub=$("preview-subtitle");sub.dataset.captionStyle=d.style;sub.dataset.captionPosition=d.position;sub.style.fontSize=(d.font/3)+"px";sub.style.fontWeight=String(d.weight);sub.style.color=d.ink;sub.style.background=d.background;sub.style.textShadow=d.outline?"0 1px 3px #000,0 0 4px #000":"none";

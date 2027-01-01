@@ -168,8 +168,8 @@ function sync(){
  $id("ai-image-section").hidden=!wan;$id("ai-file-wrap").hidden=$id("ai-image-source").value!=="file";
  for(const id of ["ai-model","ai-image-source","ai-image","ai-prompt","ai-duration","ai-motion","ai-hf-token","ai-free"])$id(id).disabled=busy||!!p;
  $id("ai-hf-token").disabled=busy;$id("ai-free").disabled=busy;
- $id("ai-generate").disabled=busy||optimizing||window.studioProductionWorking?.()||window.studioMediaWorking?.()||!!p||!connected||!protocolReady||quotaExhausted||!availableModels.has(model)||(wan&&!imageBlob);
- $id("ai-optimize").disabled=busy||optimizing||window.studioProductionWorking?.()||window.studioMediaWorking?.()||!!p||!connected||!currentScene();
+ $id("ai-generate").disabled=busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||!!p||!connected||!protocolReady||quotaExhausted||!availableModels.has(model)||(wan&&!imageBlob);
+ $id("ai-optimize").disabled=busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||!!p||!connected||!currentScene();
  $id("ai-optimize").textContent=optimizing?"Préparation en cours…":"Préparer la description avec l’IA";
  $id("ai-model-note").textContent=!["ltx","wan"].includes(model)?"Bêta : Space public, même quota GPU. Premier clip à valider."+(model==="ltx-distilled"?" Réservation GPU annoncée : 60 s.":model==="wan-fast"?" Réservation GPU annoncée : 60 à 75 s.":model==="ltx-optimized"?" Variante 384 × 672, réservation GPU estimée : 30 à 86 s.":"")+" Aucun basculement automatique.":"";
  durationNote();
@@ -177,7 +177,7 @@ function sync(){
  $id("ai-resume").textContent=p?.url?"Récupérer le MP4 (sans recalcul)":"Reprendre le suivi (sans recalcul)";$id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title||!!(p?.projectId&&p.projectId!==projectId);
  $id("ai-abandon").hidden=!p||busy;
  if(p&&!busy&&(p.sceneId!==target?.id||(p.projectId&&p.projectId!==projectId)))status("Une génération est en attente pour « "+p.sceneTitle+" ». Rouvre le projet et la scène d’origine pour la récupérer.");
- updateGlobal();window.refreshStudioMedia?.();window.refreshStudioProduction?.();
+ updateGlobal();window.refreshStudioMedia?.();window.refreshStudioProduction?.();window.refreshStudioMontage?.();window.refreshStorylabImage?.();
 }
 function diagnosticKey(){return "video-studio.ai-attempts.v1."+authClient?.currentUser?.uid;}
 function attempts(){if(!authClient?.currentUser)return [];try{const a=JSON.parse(localStorage.getItem(diagnosticKey())||"[]");return Array.isArray(a)?a:[];}catch{return [];}}
@@ -304,7 +304,7 @@ async function generate(resume){
 }
 async function optimizePrompt(){
  const scene=currentScene(),user=authClient?.currentUser;
- if(!scene||!user||busy||optimizing||window.studioProductionWorking?.()||window.studioMediaWorking?.()||getPending())return;
+ if(!scene||!user||busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||getPending())return;
  const key=draftKey(),epoch=++promptEpoch,initial=$id("ai-prompt").value,model=$id("ai-model").value;
  const unchanged=()=>epoch===promptEpoch&&target?.projectId===projectId&&key===draftKey()&&authClient?.currentUser?.uid===user.uid&&$id("ai-prompt").value===initial;
  optimizing=true;sync();$id("ai-prompt-status").textContent="Préparation de la description en français…";

@@ -5,6 +5,20 @@
  const fold=s=>clean(s,3000).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
  const profiles=Object.freeze({calm:{label:"Posée",scale:1.12},neutral:{label:"Équilibrée",scale:1},dynamic:{label:"Dynamique",scale:.92}});
  const styles=Object.freeze({documentary:{label:"Documentaire",font:35,line:45,weight:600,background:"rgba(0,0,0,.76)",outline:false},social:{label:"Réseaux sociaux",font:46,line:56,weight:800,background:"rgba(15,18,24,.82)",outline:false},minimal:{label:"Minimaliste",font:34,line:44,weight:600,background:"transparent",outline:true}});
+ const formats=Object.freeze({"9:16":{width:720,height:1280},"16:9":{width:1280,height:720},"1:1":{width:720,height:720}});
+ function format(v){return Object.hasOwn(formats,v)?v:"9:16";}
+ function transitionBetween(a,b){
+  if(!a||!b)return "cut";
+  const text=fold([a.transition,a.title,a.visual,a.movement,b.title,b.visual,b.movement].join(" "));
+  if(/\b(cut|coupe franche|action|course|rapide|sport|dynamique|choc|surprise)\b/.test(text))return "cut";
+  return "fade";
+ }
+ function boundaryDuration(a,b){return transitionBetween(a,b)==="fade"?Math.min(.32,Math.max(0,Number(a.duration)||0)/5,Math.max(0,Number(b.duration)||0)/5):0;}
+ function transitionOpacity(s,prev,next,time){
+  const d=Number(s?.duration)||0;if(!d)return 0;
+  const t=Math.max(0,Math.min(d,time)),enter=boundaryDuration(prev,s),exit=boundaryDuration(s,next);
+  return Math.max(0,Math.min(1,Math.max(enter?1-t/enter:0,exit?1-(d-t)/exit:0)));
+ }
  const pick=(v,allowed,fallback)=>allowed.includes(v)?v:fallback;
  function captionSettings(v){return {style:pick(v?.style,Object.keys(styles),"documentary"),size:pick(v?.size,["small","normal","large"],"normal"),color:pick(v?.color,["white","yellow"],"white"),position:pick(v?.position,["bottom","center"],"bottom")};}
  function captionDesign(v){const c=captionSettings(v),s=styles[c.style],factor={small:.86,normal:1,large:1.16}[c.size];return {...s,...c,font:Math.round(s.font*factor),line:Math.round(s.line*factor),ink:c.color==="yellow"?"#ffe05c":"#ffffff"};}
@@ -17,7 +31,7 @@
  // Non-security fingerprint, only for detecting edits; media keys change on replacement.
  function fingerprint(values){let a=2166136261,b=0x9e3779b9;const s=JSON.stringify(values);for(let i=0;i<s.length;i++){a=Math.imul(a^s.charCodeAt(i),16777619);b=Math.imul(b^s.charCodeAt(i),2246822519);}return (a>>>0).toString(16)+":"+(b>>>0).toString(16);}
  const basis=(s,topic)=>fingerprint([topic,s.title,s.visual,s.narration,s.subtitle,s.camera,s.movement]);
- const reviewBasis=(s,topic,captions)=>fingerprint([basis(s,topic),s.duration,s.imageKey,s.imageUrl,s.hasImage,s.clipKey,s.clipUrl,s.hasClip,s.clipMuted,s.voiceKey,s.hasVoice,captionSettings(captions),s.productionPlan?.source,s.productionPlan?.query,s.productionPlan?.voice]);
+ const reviewBasis=(s,topic,captions,ratio)=>fingerprint([basis(s,topic),format(ratio),s.duration,s.imageKey,s.imageUrl,s.hasImage,s.clipKey,s.clipUrl,s.hasClip,s.clipMuted,s.voiceKey,s.hasVoice,captionSettings(captions),s.productionPlan?.source,s.productionPlan?.query,s.productionPlan?.voice]);
  function localPlan(s,topic,override){
   const recommended=A.recommendation(s).source;
   const source=recommended==="keep"?"keep":override?.source==="image"&&!A.hasImage(s)?recommended:pick(override?.source,["stock","ai","image"],recommended);
@@ -26,7 +40,7 @@
  function currentPlan(s,topic){const p=s?.productionPlan;return p?.basis===basis(s,topic)&&["keep","stock","ai","image"].includes(p.source)&&Object.hasOwn(profiles,p.voice)?p:null;}
  function planApproved(s,topic){const p=currentPlan(s,topic);return !!p&&s.planApproved===fingerprint([p.basis,p.source,p.query,p.voice]);}
  const planToken=p=>fingerprint([p.basis,p.source,p.query,p.voice]);
- function reviewed(s,topic,captions){return planApproved(s,topic)&&s.reviewApproved===reviewBasis(s,topic,captions);}
+ function reviewed(s,topic,captions,ratio){return planApproved(s,topic)&&s.reviewApproved===reviewBasis(s,topic,captions,ratio); }
  function blankScene(s){return !!s&&s.title==="Scène 1"&&!clean(s.narration)&&!clean(s.subtitle)&&!clean(s.visual)&&!s.hasImage&&!A.hasImage(s)&&!A.hasClip(s)&&!s.hasVoice&&!s.voiceKey&&Number(s.duration)===6;}
  function canPropose(p){return !!clean(p?.topic)&&p?.scenes?.length===1&&blankScene(p.scenes[0])&&!p.source;}
  const durationChoice=v=>[15,30,60,90].includes(Number(v))?Number(v):60;
@@ -54,5 +68,5 @@
   if(!Number.isFinite(clipSeconds)||clipSeconds<=0||!Number.isFinite(sceneSeconds)||sceneSeconds-clipSeconds<.15||elapsedSeconds<clipSeconds)return null;
   return Math.max(0,Math.min(1,(elapsedSeconds-clipSeconds)/(sceneSeconds-clipSeconds)));
  }
- return {profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,storyboardMessages,parseStoryboard,batchMessages,parseBatch,tailProgress};
+ return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,storyboardMessages,parseStoryboard,batchMessages,parseBatch,tailProgress};
 });

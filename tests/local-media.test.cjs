@@ -173,3 +173,40 @@ test("voice WAV commits to intended scene, never touches clip, optional duration
  await h.ctx.attachGeneratedVoice(id,voice,{duration:7.2});assert.equal(h.evalx("scenes[1].duration"),7.2);assert.equal(h.evalx("scenes[1].clipKey"),old);assert.equal(h.evalx("scenes[1].hasVoice"),true);
  const key=h.evalx("scenes[1].voiceKey");h.failPointer(true);await assert.rejects(h.ctx.attachGeneratedVoice(id,voice,{duration:8}),/Quota localStorage/);assert.equal(h.evalx("scenes[1].voiceKey"),key);assert.equal(h.evalx("scenes[1].duration"),7.2);
 });
+
+const storylabCode=fs.readFileSync(path.join(__dirname,"../studio-storylab.js"),"utf8");
+async function imageFlow(h){
+ // Browser fixture: Image load event simulated; storage and project code are real.
+ h.ctx.Image=class{set src(v){this.url=v;queueMicrotask(()=>this.onload?.());}};
+ h.ctx.setTimeout=setTimeout;h.ctx.clearTimeout=clearTimeout;
+ h.ctx.window.goStudioStep=step=>{h.ctx.window.studioActiveStep=step;};
+ h.ctx.window.videoStudioMediaScene=()=>h.evalx("scenes[1]");
+ h.ctx.window.studioActiveStep="ai";
+ vm.runInContext(storylabCode.replace('typeof globalThis!=="undefined"?globalThis:this','window'),h.ctx);
+ h.element("storylab-image-existing").onclick();await settle();await settle();
+ assert.equal(h.element("storylab-image-use").disabled,false);
+}
+test("2.7 import individuel Storylab : cible explicite, octets intacts, clip, voix et dossier conservés",async()=>{
+ const h=harness();const id=h.evalx("projectId"),other=h.evalx("JSON.stringify(scenes[0])");
+ await h.ctx.imageDb("put","keep-clip",clip);await h.ctx.imageDb("put","keep-voice",voice);
+ h.evalx("scenes[1].clipKey='keep-clip';scenes[1].voiceKey='keep-voice';scenes[1].hasClip=true;scenes[1].hasVoice=true;persist()");
+ await transfer(h,2);await imageFlow(h);
+ await h.element("storylab-image-use").onclick();
+ assert.equal(h.evalx("projectId"),id);assert.equal(h.evalx("scenes.length"),5);assert.equal(h.evalx("JSON.stringify(scenes[0])"),other);
+ assert.equal(h.evalx("scenes[1].clipKey"),"keep-clip");assert.equal(h.evalx("scenes[1].voiceKey"),"keep-voice");assert.ok(h.getTransfer());
+ await same(await h.evalx("readSceneMedia(scenes[1],'image')"),image);
+});
+test("2.7 import individuel Storylab : échec du pointeur annule l'écriture et préserve le projet",async()=>{
+ const h=harness();await transfer(h,2);await imageFlow(h);
+ const before=h.storage.get("video-studio-project");h.failPointer(true);
+ await h.element("storylab-image-use").onclick();
+ assert.equal(h.storage.get("video-studio-project"),before);assert.equal(h.media.size,0);assert.ok(h.getTransfer());assert.match(h.element("storylab-image-status").textContent,/conservés/);
+});
+test("2.7 format stocké avec le projet puis restauré dans sa sauvegarde",async()=>{
+ const h=harness();h.ctx.window.StudioProduction=require("../studio-production-logic.js");
+ h.evalx("projectFormat='16:9';persist()");
+ assert.equal(JSON.parse(h.storage.get("video-studio-project")).format,"16:9");
+ h.evalx("loadProject()");assert.equal(h.evalx("projectFormat"),"16:9");
+ const saved=await h.evalx("buildBackup(projectSnapshot(),readSceneMedia)");const decoded=await h.ctx.parseBackup(saved.blob);
+ assert.equal(decoded.project.format,"16:9");await h.ctx.newProject();assert.equal(h.evalx("projectFormat"),"9:16");
+});

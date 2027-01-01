@@ -2,7 +2,7 @@ const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const code=fs.readFileSync(path.join(__dirname,"../studio-export.js"),"utf8");
-function harness({supported=true,valid=true,scenes=[{id:"s1",title:"Test",narration:"Une scène",duration:.1}]}={}){
+function harness({supported=true,valid=true,format="9:16",scenes=[{id:"s1",title:"Test",narration:"Une scène",duration:.1}]}={}){
  const nodes=new Map();let now=0,stops=0,starts=0,pauses=0,resumes=0;
  const draw={fillRect(){},fillText(){},drawImage(){},measureText:t=>({width:t.length*10})};
  const track={stop(){stops++}},stream={getTracks:()=>[track],addTrack(){}};
@@ -21,7 +21,7 @@ function harness({supported=true,valid=true,scenes=[{id:"s1",title:"Test",narrat
   stop(){this.state="inactive";this.ondataavailable?.({data:new Blob([valid?Uint8Array.of(0,0,0,24,102,116,121,112,0,0,0,0):"not mp4"],{type:"video/mp4"})});this.onstop?.();}
  }
  const document={hidden:false,getElementById:element,createElement:n=>element(n),addEventListener(){}};
- const context={document,window:{addEventListener(){}},MediaRecorder:Recorder,Blob,URL,AbortSignal,Uint8Array,structuredClone,performance:{now:()=>now},requestAnimationFrame:cb=>setImmediate(()=>{now+=50;cb(now)}),setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref();return t;},clearTimeout,editorBusy:()=>false,controls(){},stopPlayback(){},projectSnapshot:()=>({title:"Projet",scenes}),readSceneMedia:async()=>null,safeHttps:()=>""};
+ const context={document,window:{addEventListener(){},StudioProduction:require("../studio-production-logic.js")},MediaRecorder:Recorder,Blob,URL,AbortSignal,Uint8Array,structuredClone,performance:{now:()=>now},requestAnimationFrame:cb=>setImmediate(()=>{now+=50;cb(now)}),setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref();return t;},clearTimeout,editorBusy:()=>false,controls(){},stopPlayback(){},projectSnapshot:()=>({title:"Projet",scenes,format}),readSceneMedia:async()=>null,safeHttps:()=>""};
  vm.createContext(context);vm.runInContext(code,context);
  const settled=async()=>{for(let i=0;i<100&&context.window.studioExportWorking();i++)await new Promise(r=>setImmediate(r));};
  return {element,context,settled,counts:()=>({starts,pauses,resumes,stops})};
@@ -60,4 +60,10 @@ test("rendu hybride : le clip reste natif, puis illustration animée ou image fi
  assert.equal(calls.at(-1)[0],"image");assert.ok(calls.at(-1)[3]>720);
  vm.runInContext('draw(ctx,scene,null,clip,6000,8000,false,true,"auto",null,frame)',context);
  assert.equal(calls.at(-1)[0],"last-frame");assert.ok(calls.at(-1)[3]>720);
+});
+test("les trois formats déterminent réellement la taille du canvas utilisé pour créer le MP4",async()=>{
+ for(const [format,w,h] of [["9:16",720,1280],["16:9",1280,720],["1:1",720,720]]){
+  const t=harness({format});t.element("export-mp4").emit("click");await t.settled();
+  assert.equal(t.element("export-canvas").width,w);assert.equal(t.element("export-canvas").height,h);assert.equal(t.element("export-file").hidden,false);
+ }
 });

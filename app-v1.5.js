@@ -58,7 +58,7 @@ async function imageDb(action,id,blob){
 }
 // Keep the active record and the library in one localStorage value, so moving or
 // deleting projects cannot partially overwrite the previous draft.
-let projectId="",archivedProjects=[],trashedProjects=[],libraryUnreadable=false,projectWorking=false,loadedLibraryRaw=null,projectUpdatedAt="",titleAuto=true,projectCaptions=null;
+let projectId="",archivedProjects=[],trashedProjects=[],libraryUnreadable=false,projectWorking=false,loadedLibraryRaw=null,projectUpdatedAt="",titleAuto=true,projectCaptions=null,projectFormat="9:16";
 function blankProject(){return {id:crypto.randomUUID(),title:"",topic:"",autoTitle:true,scenes:[{id:"s"+crypto.randomUUID(),title:"Scène 1",narration:"",duration:6}],source:null,updatedAt:new Date().toISOString()};}
 function validProject(p){return !!(p&&typeof p.title==="string"&&typeof p.topic==="string"&&Array.isArray(p.scenes)&&p.scenes.length);}
 function withProjectId(p){const {archivedProjects,trashedProjects,libraryVersion,...data}=p;return {...data,id:typeof p.id==="string"&&p.id?p.id:crypto.randomUUID()};}
@@ -81,7 +81,7 @@ function loadProject(){
     }
     const ids=new Set([current.id]);archivedProjects=archives.filter(p=>{if(ids.has(p.id))return false;ids.add(p.id);return true;});trashedProjects=trash.filter(p=>{if(ids.has(p.id))return false;ids.add(p.id);return true;});
   }catch(e){libraryUnreadable=true;$("save-state").textContent="Stockage local illisible : ne pas effacer les données.";}
-  projectId=current.id;projectUpdatedAt=current.updatedAt||new Date().toISOString();titleAuto=current.autoTitle??!current.title.trim();$("project-title").value=current.title;$("project-topic").value=current.topic;scenes=current.scenes;projectSource=current.source||null;projectCaptions=window.StudioProduction?.captionSettings(current.captions)||current.captions||null;
+  projectId=current.id;projectUpdatedAt=current.updatedAt||new Date().toISOString();titleAuto=current.autoTitle??!current.title.trim();$("project-title").value=current.title;$("project-topic").value=current.topic;scenes=current.scenes;projectSource=current.source||null;projectCaptions=window.StudioProduction?.captionSettings(current.captions)||current.captions||null;projectFormat=window.StudioProduction?.format(current.format)||"9:16";
   if(needsMigration&&!libraryUnreadable){try{writeLibrary(current,archivedProjects);}catch(e){$("save-state").textContent="Sauvegarde locale indisponible : "+e.message;}}
 }
 function writeLibrary(next,archives,trash=trashedProjects){
@@ -99,7 +99,7 @@ function commitProjectPointer(next,previous){
   if(previous.id!==destination.id&&!isBlankProject(previous))others.unshift(previous);
   writeLibrary(destination,others);return destination;
 }
-function projectSnapshot(){return {id:projectId,title:$("project-title").value,topic:$("project-topic").value,autoTitle:titleAuto,scenes,source:projectSource,captions:projectCaptions,updatedAt:projectUpdatedAt};}
+function projectSnapshot(){return {id:projectId,title:$("project-title").value,topic:$("project-topic").value,autoTitle:titleAuto,scenes,source:projectSource,captions:projectCaptions,format:projectFormat,updatedAt:projectUpdatedAt};}
 function persist(){const next={...projectSnapshot(),updatedAt:new Date().toISOString()};writeLibrary(next,archivedProjects);window.resetStudioExport?.();$("save-state").textContent="Sauvegardé sur cet appareil";updateMeta();refreshProjectLibrary();}
 function projectMessage(message){$("project-list-status").textContent=message;}
 function projectChangeAllowed(){if(editorBusy()||window.videoAIWorking?.()||window.studioMediaWorking?.()){projectMessage("Termine le traitement en cours avant de changer de projet.");return false;}return true;}
@@ -240,7 +240,7 @@ function mediaKey(scene,kind){return scene[kind+"Key"]||scene.id+(kind==="image"
 function readSceneMedia(scene,kind){return imageDb("get",mediaKey(scene,kind));}
 function selectedCard(){return scenes[selectedIndex];}
 function selectScene(index){if(!Number.isInteger(index)||index<0||index>=scenes.length)return false;stopPlayback();selectedIndex=index;highlightSceneCards();window.onStudioSelection?.();return !window.studioActiveStep||window.studioActiveStep==="edit"?renderPreview():true;}
-function editorBusy(){return importing||savingScene||backupWorking||restoring||projectWorking||!!window.studioExportWorking?.()||!!window.studioProductionWorking?.();}
+function editorBusy(){return importing||savingScene||backupWorking||restoring||projectWorking||!!window.studioExportWorking?.()||!!window.studioProductionWorking?.()||!!window.studioQualityWorking?.()||!!window.studioStorylabWorking?.();}
 
 let previewEpoch=0,playEpoch=0,prepared=false,playing=false,elapsed=0,startedAt=0,tickId=0,previewUrls=[],savingScene=false,backupWorking=false,restoring=false,clockRunning=false,pendingAuto=false;
 const video=$("preview-video"),voice=$("preview-voice"),playButton=$("play-project"),stopButton=$("stop-project");
@@ -261,9 +261,11 @@ function refreshPreviewFrame(){
  const image=$("preview-image"),hasVideo=video.hasAttribute("src"),tail=hasVideo?window.StudioProduction?.tailProgress(Number(s.duration),Number(video.duration),elapsed/1000):null;
  const extending=tail!=null,showImage=!hasVideo||extending&&previewHasImage;
  video.hidden=showImage;const t=extending?tail:Math.max(0,Math.min(1,elapsed/(Number(s.duration)*1000||1))),ease=t*t*(3-2*t);
- const motion=showImage?assist.motionFor(s,...previewImageSize):extending?assist.motionFor(s,video.videoWidth,video.videoHeight):"none";
+ const autoMotion=showImage?assist.motionFor(s,...previewImageSize):extending?assist.motionFor(s,video.videoWidth,video.videoHeight):"none";
+ const setting=$("export-motion")?.value||"auto",motion=showImage||extending?(["zoom","pan","none"].includes(setting)?setting:autoMotion):"none";
  const transform=motion==="zoom"?"scale("+(1+.12*ease)+")":motion==="pan"?"translateX("+((2*ease-1)*3)+"%) scale(1.10)":"";
  image.style.transform=showImage?transform:"";video.style.transform=extending&&!showImage?transform:"";
+ const overlay=$("preview-transition");if(overlay)overlay.style.opacity=String(playing||elapsed>0?window.StudioProduction?.transitionOpacity(s,scenes[selectedIndex-1],scenes[selectedIndex+1],elapsed/1000)||0:0);
  window.applyStudioCaptionPreview?.();
 }
 function setPreviewProgress(){const total=scenes.reduce((n,x)=>n+Number(x.duration),0);const passed=scenes.slice(0,selectedIndex).reduce((n,x)=>n+Number(x.duration),0)+elapsed/1000;$("preview-progress").style.width=(total?Math.min(100,passed/total*100):0)+"%";window.onStudioPlayback?.(passed,total);refreshPreviewFrame();}
@@ -483,7 +485,7 @@ async function storeMediaBatch(items,notice=transferNotice){
 }
 function applyProject(project){
   $("project-title").value=project.title;$("project-topic").value=project.topic;
-  scenes=project.scenes;projectId=project.id;projectUpdatedAt=project.updatedAt||projectUpdatedAt;titleAuto=project.autoTitle??!project.title.trim();projectSource=project.source||null;projectCaptions=window.StudioProduction?.captionSettings(project.captions)||project.captions||null;selectedIndex=0;
+  scenes=project.scenes;projectId=project.id;projectUpdatedAt=project.updatedAt||projectUpdatedAt;titleAuto=project.autoTitle??!project.title.trim();projectSource=project.source||null;projectCaptions=window.StudioProduction?.captionSettings(project.captions)||project.captions||null;projectFormat=window.StudioProduction?.format(project.format)||"9:16";selectedIndex=0;
   previewEpoch++;clearBackupDownload();window.resetVideoAIProject?.();window.resetStudioExport?.();
   updateMeta();$("save-state").textContent="Sauvegardé sur cet appareil";
   clearPreviewMedia();return renderScenes();
@@ -585,7 +587,7 @@ async function parseBackup(file){
     if(item.kind==="image"){s.imageUrl="";s.hasImage=true;}if(item.kind==="clip"){s.hasClip=true;s.clipUrl="";}if(item.kind==="voice")s.hasVoice=true;
   }
   if(offset!==file.size)throw Error("La taille du dossier ne correspond pas à son descriptif.");
-  return {project:{title:project.title,topic:project.topic,scenes:mapped,captions:window.StudioProduction?.captionSettings(project.captions)||null,source:project.source&&typeof project.source==="object"?project.source:null,updatedAt:new Date().toISOString()},items};
+  return {project:{title:project.title,topic:project.topic,scenes:mapped,captions:window.StudioProduction?.captionSettings(project.captions)||null,format:window.StudioProduction?.format(project.format)||"9:16",source:project.source&&typeof project.source==="object"?project.source:null,updatedAt:new Date().toISOString()},items};
 }
 $("backup-create").addEventListener("click",async()=>{
   if(editorBusy())return;stopPlayback();setBackupWorking(true);clearBackupDownload();

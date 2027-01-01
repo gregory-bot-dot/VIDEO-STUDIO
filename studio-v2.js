@@ -31,7 +31,7 @@ function go(step,{sceneId=null,scroll=true}={}){
 window.goStudioStep=go;
 function countClips(){return scenes.filter(s=>s.hasClip||s.clipUrl).length;}
 function updateSummary(){
- window.refreshStockCredits?.();window.refreshStudioProduction?.();
+ window.refreshStockCredits?.();window.refreshStudioProduction?.();window.refreshStudioMontage?.();window.refreshStorylabImage?.();
  const total=scenes.reduce((n,s)=>n+(Number(s.duration)||0),0);
  el("project-clips").textContent=countClips();el("board-summary").textContent=scenes.length+" scènes · "+seconds(total);el("board-selected").textContent=selectedCard()?"Scène "+(selectedIndex+1)+" sélectionnée":"";
  if(active==="edit")renderTimeline();
@@ -54,7 +54,7 @@ function renderTimeline(force=false){
 }
 function selectionChanged(){
  el("board-selected").textContent=selectedCard()?"Scène "+(selectedIndex+1)+" sélectionnée":"";
- window.refreshStudioProduction?.();
+ window.refreshStudioProduction?.();window.refreshStudioMontage?.();window.refreshStorylabImage?.();
  if(active!=="edit")return;
  const track=el("timeline-track");for(const [i,item] of Array.from(track.children).entries())item.setAttribute("aria-pressed",String(i===selectedIndex));
  el("move-previous").disabled=editorBusy()||selectedIndex<=0;el("move-next").disabled=editorBusy()||selectedIndex>=scenes.length-1;el("edit-selected").disabled=editorBusy()||!selectedCard();
