@@ -46,3 +46,8 @@ Depuis les plans de Storylab, **Envoyer vers Video Studio** prépare un dossier 
 - Les schémas de transfert Storylab V1/V2 et les anciennes clés médias restent compatibles. L’export du film MP4 n’est pas encore activé. La compatibilité des codecs, lecture et téléchargement sur iPhone doit être validée sur l’appareil.
 
 Tests de logique : `node --test tests/local-media.test.cjs`. IndexedDB et les éléments médias sont simulés dans ces tests ; ils ne prouvent pas la compatibilité Safari.
+
+## V1.6 — génération de clips IA directement dans Video Studio
+
+Chaque scène dispose d’un bouton **Générer IA**. LTX 2.5 produit une vidéo à partir d'une description ; Wan 2.2 anime l’illustration déjà présente ou une autre photo choisie dans Photos/Fichiers. Le calcul est distant via AI Hub et Hugging Face ZeroGPU. La connexion Firebase utilise le compte AI Hub ; le jeton HF personnel gratuit est facultatif et conservé en mémoire seulement. Le quota GPU est partagé par les deux moteurs, pas par vidéo. Aucun basculement payant ni relance automatique.
+Le résultat MP4 est téléchargé depuis le Space et rattaché à la scène par une nouvelle clé locale, sans écraser ses anciennes données, ni changer sa durée ou sa narration. Le clip IA est lu sans son. Si le navigateur est interrompu, un suivi local permet de tenter de reprendre le résultat sans soumettre une seconde génération. Le résultat fournisseur peut expirer. Ne pas envoyer de photos personnelles ou confidentielles aux Spaces publics. La compatibilité de l’import et de la génération authentifiée reste à valider sur Safari iPhone.

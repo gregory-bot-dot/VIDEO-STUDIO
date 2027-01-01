@@ -67,3 +67,23 @@ test("édition de scène : les nouveaux fichiers sont isolés et une erreur annu
 });
 
 test("échec de sauvegarde du pointeur : le brouillon de secours antérieur est conservé",async()=>{const h=harness();h.storage.set("video-studio-previous-project",'ancien brouillon');const original=h.storage.get("video-studio-project");await transfer(h,2);h.failPointer(true);await h.ctx.importStorylab();assert.equal(h.storage.get("video-studio-previous-project"),"ancien brouillon");assert.equal(h.storage.get("video-studio-project"),original);assert.equal(h.media.size,0);assert.ok(h.getTransfer());});
+
+test("clip IA : ajout à la scène ciblée, voix et durée conservées, son du clip coupé",async()=>{
+ const h=harness();const clip=new Blob([Uint8Array.of(0,0,0,24,102,116,121,112)],{type:"video/mp4"});
+ const sceneId=h.evalx("scenes[1].id"),duration=h.evalx("scenes[1].duration");
+ h.evalx("scenes[1].hasVoice=true");h.evalx("scenes[1].voiceKey='old-voice'");
+ await h.ctx.imageDb("put","old-voice",voice);
+ await h.ctx.attachGeneratedClip(sceneId,clip);
+ assert.equal(h.evalx("selectedIndex"),1);assert.equal(h.evalx("scenes[1].duration"),duration);assert.equal(h.evalx("scenes[1].voiceKey"),"old-voice");
+ assert.equal(h.evalx("scenes[1].clipMuted"),true);assert.equal(h.evalx("scenes[0].hasClip"),undefined);
+ await same(await h.evalx("readSceneMedia(scenes[1],'clip')"),clip);
+ assert.equal(h.element("preview-video").muted,true);
+});
+test("clip IA : échec du stockage préserve l'ancien clip et la scène",async()=>{
+ const h=harness();const old=new Blob(["old"],{type:"video/mp4"}),next=new Blob(["next"],{type:"video/mp4"});
+ const id=h.evalx("scenes[0].id");await h.ctx.imageDb("put","old-clip",old);h.evalx("scenes[0].clipKey='old-clip';scenes[0].hasClip=true;persist()");
+ const original=h.storage.get("video-studio-project");h.failPointer(true);
+ await assert.rejects(h.ctx.attachGeneratedClip(id,next),/Quota localStorage/);
+ assert.equal(h.storage.get("video-studio-project"),original);assert.equal(h.evalx("scenes[0].clipKey"),"old-clip");assert.equal(h.media.size,1);
+ await same(await h.ctx.imageDb("get","old-clip"),old);
+});
