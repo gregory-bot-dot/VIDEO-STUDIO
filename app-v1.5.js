@@ -102,7 +102,7 @@ function commitProjectPointer(next,previous){
 function projectSnapshot(){return {id:projectId,title:$("project-title").value,topic:$("project-topic").value,autoTitle:titleAuto,scenes,source:projectSource,updatedAt:projectUpdatedAt};}
 function persist(){const next={...projectSnapshot(),updatedAt:new Date().toISOString()};writeLibrary(next,archivedProjects);window.resetStudioExport?.();$("save-state").textContent="Sauvegardé sur cet appareil";updateMeta();refreshProjectLibrary();}
 function projectMessage(message){$("project-list-status").textContent=message;}
-function projectChangeAllowed(){if(editorBusy()||window.videoAIWorking?.()){projectMessage("Termine le traitement en cours avant de changer de projet.");return false;}return true;}
+function projectChangeAllowed(){if(editorBusy()||window.videoAIWorking?.()||window.studioMediaWorking?.()){projectMessage("Termine le traitement en cours avant de changer de projet.");return false;}return true;}
 function recentProjects(projects){return [...projects].sort((a,b)=>(Date.parse(b.updatedAt)||0)-(Date.parse(a.updatedAt)||0));}
 function deriveTitle(topic){const clean=topic.trim().replace(/\s+/g," ");const first=clean.match(/^.+?[.!?](?=\s|$)/)?.[0]||clean;return first.length<=90?first:first.slice(0,87).trimEnd()+"…";}
 const libraryThumbs=new Map(),libraryThumbQueue=[];let libraryThumbRunning=0;
@@ -340,7 +340,7 @@ $("scene-form").addEventListener("submit",async e=>{
     for(const kind of mediaKinds){const file=$("scene-"+kind).files[0];if(!file)continue;
       const blob=compatibleFile(file,kind),key=crypto.randomUUID()+":"+kind;
       $("scene-media-status").textContent="Enregistrement du média…";await imageDb("put",key,blob);staged.push(key);next[kind+"Key"]=key;
-      if(kind==="image")next.imageUrl="";if(kind==="clip"){next.hasClip=true;next.clipUrl="";next.clipMuted=false;}if(kind==="voice")next.hasVoice=true;
+      if(kind==="image")next.imageUrl="";if(kind==="clip"){next.hasClip=true;next.clipUrl="";next.clipMuted=false;delete next.clipSource;}if(kind==="voice")next.hasVoice=true;
     }
     scenes[index]=next;
     try{persist();}catch(error){scenes[index]=old;throw error;}
@@ -350,7 +350,13 @@ $("scene-form").addEventListener("submit",async e=>{
   await renderScenes();
 });
 // A generated clip belongs to the confirmed scene, not to the current selection.
-async function attachGeneratedClip(sceneId,blob,{preserveSelection=false}={}){
+function normalizedClipSource(value){
+  if(!value||!["pexels","pixabay"].includes(value.provider))return null;
+  try{const u=new URL(value.page),expected=value.provider==="pexels"?"www.pexels.com":"pixabay.com";if(u.protocol!=="https:"||u.hostname!==expected||u.username||u.password||u.port||!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?videos?\//i.test(u.pathname))return null;
+    return {provider:value.provider,page:u.href,author:String(value.author||"").slice(0,120),title:String(value.title||"").slice(0,150)};
+  }catch{return null;}
+}
+async function attachGeneratedClip(sceneId,blob,{preserveSelection=false,source=null}={}){
   if(editorBusy())throw Error("Video Studio traite déjà un média.");
   const index=scenes.findIndex(s=>s.id===sceneId);
   if(index<0)throw Error("La scène d’origine n’existe plus.");
@@ -360,12 +366,29 @@ async function attachGeneratedClip(sceneId,blob,{preserveSelection=false}={}){
   let staged=false,committed=false;
   try{
     await imageDb("put",key,blob);staged=true;
-    scenes[index]={...old,clipKey:key,clipUrl:"",hasClip:true,clipMuted:true};
+    scenes[index]={...old,clipKey:key,clipUrl:"",hasClip:true,clipMuted:true,clipSource:normalizedClipSource(source)};
     try{persist();committed=true;}catch(error){scenes[index]=old;throw error;}
     if(!preserveSelection)selectedIndex=index;
   }catch(error){if(staged&&!committed)await removeStagedMedia([key]);throw error;}
   finally{savingScene=false;controls();}
   try{await renderScenes();}catch{} // media pointer is already committed
+}
+async function attachGeneratedVoice(sceneId,blob,{preserveSelection=false,duration=null}={}){
+  if(editorBusy())throw Error("Video Studio traite déjà un média.");
+  const index=scenes.findIndex(s=>s.id===sceneId);
+  if(index<0)throw Error("La scène d’origine n’existe plus.");
+  if(!(blob instanceof Blob)||blob.type!=="audio/wav"||!blob.size||blob.size>8*1024*1024)throw Error("Voix WAV vide, trop volumineuse ou incompatible.");
+  const old=scenes[index],key=crypto.randomUUID()+":voice";
+  savingScene=true;controls();stopPlayback();
+  let staged=false,committed=false;
+  try{
+    await imageDb("put",key,blob);staged=true;
+    scenes[index]={...old,voiceKey:key,hasVoice:true,...(Number.isFinite(duration)&&duration>=0.1&&duration<=600?{duration}: {})};
+    try{persist();committed=true;}catch(error){scenes[index]=old;throw error;}
+    if(!preserveSelection)selectedIndex=index;
+  }catch(error){if(staged&&!committed)await removeStagedMedia([key]);throw error;}
+  finally{savingScene=false;controls();}
+  try{await renderScenes();}catch{}
 }
 async function moveSelectedScene(delta){
  if(editorBusy()||![1,-1].includes(delta))return false;
@@ -477,14 +500,14 @@ async function importStorylab(){
     if(readHandoffId())history.replaceState(null,"",location.pathname+location.search);
     const missing=p.project.scenes.filter(s=>!p.items.some(([id])=>id===s.id||id===s.id+":clip")&&!s.imageUrl&&!s.clipUrl).length;
     transferNotice("Dossier importé : "+p.project.scenes.length+" plans, "+p.images+" images locales"+(p.remote?", "+p.remote+" images distantes":"")+(missing?", "+missing+" sans média visuel":"")+(p.clips?", "+p.clips+" clips conservés":"")+(p.voices?", "+p.voices+" voix conservées":"")+". "+(!consumed?"Le dossier de transfert n'a pas pu être retiré. ":"")+"Les autres projets restent dans Mes projets.");
-  }catch(e){if(!committed)await removeStagedMedia(staged);transferNotice(committed?"Dossier sauvegardé ; actualise la page pour retrouver les plans.":"Import impossible (moteur 2.3) : "+e.message+" Le brouillon actuel et le dossier Storylab sont conservés.");if(!committed)b.disabled=false;}
+  }catch(e){if(!committed)await removeStagedMedia(staged);transferNotice(committed?"Dossier sauvegardé ; actualise la page pour retrouver les plans.":"Import impossible (moteur 2.4) : "+e.message+" Le brouillon actuel et le dossier Storylab sont conservés.");if(!committed)b.disabled=false;}
   finally{importing=false;controls();}
 }
 async function restorePreviousProject(){
   if(archivedProjects[0]){if(await openSavedProject(archivedProjects[0].id))transferNotice("Brouillon précédent restauré.");}
 }
 function initStorylabImport(){
-  const marker=$('runtime-version');if(marker)marker.textContent='Moteur 2.3 chargé';
+  const marker=$('runtime-version');if(marker)marker.textContent='Moteur 2.4 chargé';
   const b=$("import-storylab");if(!b)return;
   b.addEventListener("click",importStorylab);
   $("restore-storylab-backup").addEventListener("click",restorePreviousProject);
@@ -532,6 +555,7 @@ async function parseBackup(file){
     const result={id:localId+"-"+(i+1),title:s.title,narration:String(s.narration||""),subtitle:String(s.subtitle||""),duration:s.duration,imageUrl:safeHttps(s.imageUrl),clipUrl:safeHttps(s.clipUrl),clipMuted:s.clipMuted===true,hasClip:false,hasVoice:false};
     for(const prop of ["visual","dialogue","location","camera","movement","sound","transition"])if(typeof s[prop]==="string")result[prop]=s[prop];
     if(Number.isFinite(s.plannedDuration))result.plannedDuration=s.plannedDuration;
+    const source=normalizedClipSource(s.clipSource);if(source)result.clipSource=source;
     return result;
   });
   const seen=new Set(),items=[];let offset=12+length;

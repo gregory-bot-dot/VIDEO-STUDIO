@@ -159,3 +159,17 @@ test("2.2 : corbeille persistante, restauration des octets et purge seule destru
  await h.ctx.deleteSavedProject(id);h.ctx.confirm=()=>false;assert.equal(await h.ctx.purgeTrashedProject(id),false);assert.equal(h.media.has(key),true);
  h.ctx.confirm=()=>true;assert.equal(await h.ctx.purgeTrashedProject(id),true);assert.equal(h.media.has(key),false);
 });
+
+test("selected stock clip stores its source, preserves voice and duration, and backup retains credit",async()=>{
+ const h=harness();const id=h.evalx("scenes[1].id");
+ const source={provider:"pexels",page:"https://www.pexels.com/video/ocean-123/",author:"Auteur",title:"Océan"};
+ await h.ctx.attachGeneratedClip(id,clip,{source});assert.equal(h.evalx("scenes[1].clipSource.author"),"Auteur");assert.equal(h.evalx("scenes[1].duration"),6);
+ const saved=await h.ctx.buildBackup(h.evalx("projectSnapshot()"),h.ctx.readSceneMedia);const parsed=await h.ctx.parseBackup(saved.blob);assert.equal(parsed.project.scenes[1].clipSource.page,source.page);
+ await h.ctx.attachGeneratedClip(id,clip);assert.equal(h.evalx("scenes[1].clipSource"),null);
+});
+test("voice WAV commits to intended scene, never touches clip, optional duration and rollback",async()=>{
+ const h=harness(),id=h.evalx("scenes[1].id");
+ await h.ctx.attachGeneratedClip(id,clip);const old=h.evalx("scenes[1].clipKey");
+ await h.ctx.attachGeneratedVoice(id,voice,{duration:7.2});assert.equal(h.evalx("scenes[1].duration"),7.2);assert.equal(h.evalx("scenes[1].clipKey"),old);assert.equal(h.evalx("scenes[1].hasVoice"),true);
+ const key=h.evalx("scenes[1].voiceKey");h.failPointer(true);await assert.rejects(h.ctx.attachGeneratedVoice(id,voice,{duration:8}),/Quota localStorage/);assert.equal(h.evalx("scenes[1].voiceKey"),key);assert.equal(h.evalx("scenes[1].duration"),7.2);
+});
