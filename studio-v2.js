@@ -7,8 +7,9 @@ const storageKey="video-studio.active-step.v2";
 let active="project",timelineSignature="",lastClock="",lastSelected=-1;
 const seconds=n=>String(Math.floor(Math.max(0,n)/60))+":"+String(Math.floor(Math.max(0,n)%60)).padStart(2,"0");
 function go(step,{sceneId=null,scroll=true}={}){
- const index=steps.findIndex(s=>s[0]===step);if(index<0)return;
+ const index=steps.findIndex(s=>s[0]===step);if(index<0||window.studioExportWorking?.())return;
  if(active===step&&window.studioActiveStep===step){if(step==="ai"&&sceneId)window.selectVideoAIScene?.(sceneId);return;}
+ if(active==="project")disposeLibraryThumbs();
  if(active==="edit"){previewEpoch++;clearPreviewMedia();}
  if(active==="storyboard"){renderGeneration++;disposeThumbs();el("scene-list").replaceChildren();}
  active=step;window.studioActiveStep=step;
@@ -21,6 +22,7 @@ function go(step,{sceneId=null,scroll=true}={}){
  try{localStorage.setItem(storageKey,step);}catch{}
  if(scroll)window.scrollTo({top:0,behavior:"instant"});
  updateSummary();
+ if(step==="project")refreshProjectLibrary();
  if(step==="storyboard")void renderScenes();
  if(step==="edit"){renderTimeline(true);void renderPreview();}
  if(step==="ai")window.selectVideoAIScene?.(sceneId);

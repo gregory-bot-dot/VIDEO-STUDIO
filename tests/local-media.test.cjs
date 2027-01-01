@@ -124,8 +124,8 @@ test("2.1 : plusieurs projets importés conservés après rechargement et suppre
  await h.ctx.newProject();h.element("project-title").value="Autre";h.evalx("persist()");
  await transfer(h,2);await h.ctx.importStorylab();const active=h.evalx("projectId"),activeKey=h.evalx("mediaKey(scenes[0],'clip')");
  h.evalx("loadProject()");assert.equal(h.evalx("archivedProjects.length"),3);
- await h.ctx.deleteSavedProject(first);assert.equal(h.evalx("projectId"),active);assert.equal(h.media.has(firstKey),false);assert.equal(h.media.has(activeKey),true);
- await h.ctx.deleteSavedProject(active);assert.equal(h.element("project-title").value,"Autre");assert.equal(h.media.has(activeKey),false);
+ await h.ctx.deleteSavedProject(first);assert.equal(h.evalx("projectId"),active);assert.equal(h.media.has(firstKey),true);await h.ctx.purgeTrashedProject(first);assert.equal(h.media.has(firstKey),false);assert.equal(h.media.has(activeKey),true);
+ await h.ctx.deleteSavedProject(active);assert.equal(h.element("project-title").value,"Autre");assert.equal(h.media.has(activeKey),true);await h.ctx.purgeTrashedProject(active);assert.equal(h.media.has(activeKey),false);
  h.evalx("loadProject()");assert.equal(h.evalx("archivedProjects.length"),1);
 });
 test("2.1 : migration de l’ancien brouillon, annulation et refus de suppression pendant une génération",async()=>{
@@ -134,12 +134,28 @@ test("2.1 : migration de l’ancien brouillon, annulation et refus de suppressio
  await h.ctx.imageDb("put","s1",image);
  h.ctx.confirm=()=>false;assert.equal(await h.ctx.deleteSavedProject(id),false);
  h.ctx.confirm=()=>true;h.ctx.window.videoAIWorking=()=>true;assert.equal(await h.ctx.deleteSavedProject(id),false);
- h.ctx.window.videoAIWorking=()=>false;await h.ctx.deleteSavedProject(id);
+ h.ctx.window.videoAIWorking=()=>false;await h.ctx.deleteSavedProject(id);await h.ctx.purgeTrashedProject(id);
  assert.equal(h.evalx("archivedProjects.length"),0);assert.equal(h.media.has("s1"),true);
 });
 test("2.1 : refus de stockage préserve les projets, suppression du dernier revient à un projet vierge",async()=>{
  const h=harness();const id=h.evalx("projectId"),before=h.storage.get("video-studio-project");
  h.failPointer(true);assert.equal(await h.ctx.deleteSavedProject(id),false);assert.equal(h.storage.get("video-studio-project"),before);
  h.failPointer(false);assert.equal(await h.ctx.deleteSavedProject(id),true);
- assert.equal(h.element("project-topic").value,"");assert.notEqual(h.evalx("projectId"),id);h.evalx("loadProject()");assert.equal(h.element("project-topic").value,"");
+ assert.equal(h.element("project-topic").value,"");assert.notEqual(h.evalx("projectId"),id);h.evalx("loadProject()");assert.equal(h.element("project-topic").value,"");assert.equal(h.evalx("trashedProjects.length"),1);
+});
+
+test("2.2 : titre automatique, modification manuelle et classement par date",()=>{
+ const h=harness({fresh:true});
+ h.element("project-topic").value="L’histoire des planètes. Une vidéo courte.";h.element("project-topic").emit("input");
+ assert.equal(h.element("project-title").value,"L’histoire des planètes.");
+ h.element("project-title").value="Mon titre";h.element("project-title").emit("input");h.element("project-topic").value="Nouveau sujet";h.element("project-topic").emit("input");assert.equal(h.element("project-title").value,"Mon titre");
+ assert.equal(h.evalx("recentProjects([{id:'ancien',updatedAt:'2026-01-01'},{id:'récent',updatedAt:'2027-01-01'}])[0].id"),"récent");
+});
+test("2.2 : corbeille persistante, restauration des octets et purge seule destructive",async()=>{
+ const h=harness();await transfer(h,2);await h.ctx.importStorylab();
+ const id=h.evalx("projectId"),key=h.evalx("mediaKey(scenes[0],'clip')");
+ await h.ctx.deleteSavedProject(id);h.evalx("loadProject()");assert.equal(h.evalx("trashedProjects[0].id"),id);assert.equal(h.media.has(key),true);
+ await h.ctx.restoreTrashedProject(id);assert.equal(h.evalx("projectId"),id);assert.equal(h.evalx("trashedProjects.length"),0);await same(await h.ctx.imageDb("get",key),clip);
+ await h.ctx.deleteSavedProject(id);h.ctx.confirm=()=>false;assert.equal(await h.ctx.purgeTrashedProject(id),false);assert.equal(h.media.has(key),true);
+ h.ctx.confirm=()=>true;assert.equal(await h.ctx.purgeTrashedProject(id),true);assert.equal(h.media.has(key),false);
 });

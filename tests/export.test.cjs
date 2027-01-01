@@ -1,0 +1,43 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+const code=fs.readFileSync(path.join(__dirname,"../studio-export.js"),"utf8");
+function harness({supported=true,valid=true,scenes=[{id:"s1",title:"Test",narration:"Une scène",duration:.1}]}={}){
+ const nodes=new Map();let now=0,stops=0,starts=0,pauses=0,resumes=0;
+ const draw={fillRect(){},fillText(){},drawImage(){},measureText:t=>({width:t.length*10})};
+ const track={stop(){stops++}},stream={getTracks:()=>[track],addTrack(){}};
+ function element(id){if(nodes.has(id))return nodes.get(id);const handlers={};
+  const e={value:id==="export-fit"?"contain":0,checked:true,hidden:false,disabled:false,textContent:"",addEventListener(n,f){(handlers[n]??=[]).push(f)},removeEventListener(n,f){handlers[n]=(handlers[n]||[]).filter(x=>x!==f)},emit(n){for(const f of handlers[n]||[])f()},removeAttribute(n){delete this[n]},pause(){},load(){},getContext:()=>draw,captureStream:()=>stream,play:()=>Promise.resolve()};
+  nodes.set(id,e);return e;
+ }
+ class Recorder{
+  static isTypeSupported(){return supported;}
+  constructor(){this.state="inactive";this.events={}}
+  addEventListener(n,f){this.events[n]=f}
+  removeEventListener(n){delete this.events[n]}
+  start(){starts++;this.state="recording";}
+  pause(){pauses++;this.state="paused";this.events.pause?.();}
+  resume(){resumes++;this.state="recording";}
+  stop(){this.state="inactive";this.ondataavailable?.({data:new Blob([valid?Uint8Array.of(0,0,0,24,102,116,121,112,0,0,0,0):"not mp4"],{type:"video/mp4"})});this.onstop?.();}
+ }
+ const document={hidden:false,getElementById:element,createElement:n=>element(n),addEventListener(){}};
+ const context={document,window:{addEventListener(){}},MediaRecorder:Recorder,Blob,URL,AbortSignal,Uint8Array,structuredClone,performance:{now:()=>now},requestAnimationFrame:cb=>setImmediate(()=>{now+=50;cb(now)}),setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref();return t;},clearTimeout,editorBusy:()=>false,controls(){},stopPlayback(){},projectSnapshot:()=>({title:"Projet",scenes}),readSceneMedia:async()=>null,safeHttps:()=>""};
+ vm.createContext(context);vm.runInContext(code,context);
+ const settled=async()=>{for(let i=0;i<100&&context.window.studioExportWorking();i++)await new Promise(r=>setImmediate(r));};
+ return {element,context,settled,counts:()=>({starts,pauses,resumes,stops})};
+}
+test("MP4 direct : deux scènes, un seul enregistrement, téléchargement et nettoyage",async()=>{
+ const h=harness({scenes:[{id:"a",title:"A",narration:"Un",duration:.1},{id:"b",title:"B",narration:"Deux",duration:.1}]});
+ h.element("export-mp4").emit("click");await h.settled();
+ assert.equal(h.element("export-file").hidden,false);assert.equal(h.element("export-file").download,"Projet.mp4");assert.match(h.element("export-status").textContent,/MP4 prêt/);assert.deepEqual(h.counts(),{starts:1,pauses:1,resumes:1,stops:1});
+ h.context.window.resetStudioExport();assert.equal(h.element("export-file").hidden,true);
+});
+test("Un navigateur sans MP4 ne simule pas un export",()=>{
+ const h=harness({supported:false});assert.equal(h.element("export-mp4").disabled,true);assert.match(h.element("export-status").textContent,/non pris en charge/);
+});
+test("Un fichier invalide n’est pas présenté comme MP4",async()=>{
+ const h=harness({valid:false});h.element("export-mp4").emit("click");await h.settled();assert.equal(h.element("export-file").hidden,true);assert.match(h.element("export-status").textContent,/MP4 valide/);
+});
+test("Un clip annoncé mais manquant empêche un export incomplet",async()=>{
+ const h=harness({scenes:[{id:"a",title:"A",duration:.1,hasClip:true,clipMuted:true}]});h.element("export-mp4").emit("click");await h.settled();assert.equal(h.element("export-file").hidden,true);assert.match(h.element("export-status").textContent,/Média local manquant/);
+});

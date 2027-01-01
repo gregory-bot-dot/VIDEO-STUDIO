@@ -14,7 +14,7 @@ const names={ltx:"LTX 2.5",wan:"Wan 2.2"};
 const $id=id=>document.getElementById(id);
 const dialog=$id("video-ai-dialog"),form=$id("ai-form");
 if(!dialog||!form)return;
-let target=null,busy=false,completed=false,authClient=null,authSetup=null,protocolReady=false,imageBlob=null,imageUrl="",resultUrl="",imageEpoch=0,openEpoch=0,quotaEpoch=0;
+let target=null,busy=false,completed=false,authClient=null,authSetup=null,protocolReady=false,mediaDownload=false,imageBlob=null,imageUrl="",resultUrl="",imageEpoch=0,openEpoch=0,quotaEpoch=0;
 const status=message=>{$id("ai-status").textContent=message;updateGlobal();};
 function updateGlobal(){
  const pending=getPending(),banner=$id("ai-global-banner");
@@ -67,14 +67,14 @@ async function initAuth(){
  return authSetup;
 }
 async function checkProtocol(){
- protocolReady=false;
- try{const r=await fetch(API+"/capabilities",{cache:"no-store"});const data=await r.json();protocolReady=r.ok&&data.protocol===2&&data.paid===false&&data.models?.includes("wan")&&data.models?.includes("ltx");}catch{}
+ protocolReady=false;mediaDownload=false;
+ try{const r=await fetch(API+"/capabilities",{cache:"no-store"});const data=await r.json();protocolReady=r.ok&&data.protocol===2&&data.paid===false&&data.models?.includes("wan")&&data.models?.includes("ltx");mediaDownload=protocolReady&&data.mediaDownload===true;}catch{}
  if(!protocolReady)throw Error("Le moteur vidéo Cloudflare n’est pas encore à jour ou ne répond pas.");
 }
 async function call(route,body){
  const user=authClient?.currentUser;if(!user)throw Error("Connecte ton compte AI Hub.");
  const r=await fetch(API+"/"+route,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},body:JSON.stringify(body)});
- if(!r.ok){const data=await r.json().catch(()=>({}));const err=Error(data.error||"HTTP "+r.status);err.httpStatus=r.status;throw err;}
+ if(!r.ok){const data=await r.json().catch(()=>({}));const err=Error(data.error||"HTTP "+r.status);err.httpStatus=r.status;err.providerStatus=data.provider_status;throw err;}
  return r;
 }
 function showQuota(q){
@@ -134,7 +134,7 @@ function sync(){
  $id("ai-hf-token").disabled=busy;$id("ai-free").disabled=busy;
  $id("ai-generate").disabled=busy||!!p||!connected||!protocolReady||(wan&&!imageBlob);
  $id("ai-scene-select").disabled=busy;$id("ai-quota-refresh").disabled=busy;
- $id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title||!!(p?.projectId&&p.projectId!==projectId);
+ $id("ai-resume").textContent=p?.url?"Récupérer le MP4 (sans recalcul)":"Reprendre le suivi (sans recalcul)";$id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title||!!(p?.projectId&&p.projectId!==projectId);
  $id("ai-abandon").hidden=!p||busy;
  if(p&&!busy&&(p.sceneId!==target?.id||(p.projectId&&p.projectId!==projectId)))status("Une génération est en attente pour « "+p.sceneTitle+" ». Rouvre le projet et la scène d’origine pour la récupérer.");
  updateGlobal();
@@ -155,13 +155,22 @@ async function receive(p,secret){
  throw Error("Connexion interrompue. Récupère le résultat précédent sans relancer le calcul.");
  }finally{await reader.cancel().catch(()=>{});}
 }
-async function downloadAndAttach(p,url){
+async function downloadAndAttach(p,url,secret){
  const safe=allowedMP4(url,p.model);if(!safe)throw Error("Lien vidéo non reconnu.");
  $id("ai-download").href=safe;$id("ai-download").hidden=false;
  status("Téléchargement et enregistrement dans la scène…");
- const r=await fetch(safe,{credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"});if(!r.ok)throw Error("Le fichier distant n’est plus disponible. Le clip précédent reste intact.");
+ // The worker uses the same optional HF account as the original request.
+ // Older deployments can still use the public direct link; no retry on 403.
+ let r;
+ if(mediaDownload)r=await call("download",{model:p.model,url:safe,token:secret});
+ else{
+   if(p.authenticated)throw Error("La récupération authentifiée attend la mise à jour AI Hub. Aucun calcul relancé.");
+   r=await fetch(safe,{credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"});
+   if(!r.ok){const error=Error((r.status===403?"Le générateur refuse l’accès au MP4 (HTTP 403).":r.status===404||r.status===410?"Le MP4 n’est plus disponible chez le générateur.":"Téléchargement impossible (HTTP "+r.status+").")+" Aucun nouveau calcul lancé.");error.httpStatus=r.status;throw error;}
+ }
  const length=Number(r.headers.get("content-length"));if(length>25*1024*1024)throw Error("Clip trop volumineux.");
  const data=await r.blob();if(!data.size||data.size>25*1024*1024||!data.type.startsWith("video/mp4"))throw Error("Le fichier reçu n’est pas un MP4 valide.");
+ const head=new Uint8Array(await data.slice(0,12).arrayBuffer());if(head.length<12||String.fromCharCode(...head.slice(4,8))!=="ftyp")throw Error("Le fournisseur n’a pas renvoyé un fichier MP4 valide.");
  const blob=new Blob([data],{type:"video/mp4"});
  const scene=currentScene();
  if(!scene||(p.projectId&&p.projectId!==projectId)||scene.id!==p.sceneId||scene.title!==p.sceneTitle||authClient?.currentUser?.uid!==p.owner)throw Error("La scène ou le compte a changé. Télécharge le clip manuellement.");
@@ -178,7 +187,7 @@ async function generate(resume){
   await checkProtocol();let p=getPending();
   if(resume){
     if(!p||(p.projectId&&p.projectId!==projectId)||p.sceneId!==target?.id||p.sceneTitle!==target?.title||p.owner!==owner)throw Error("Ouvre la scène d’origine.");
-    if(!p.url&&p.authenticated!==!!secret)throw Error("Utilise le même mode de connexion Hugging Face.");
+    if(p.authenticated!==!!secret)throw Error("Utilise le même mode de connexion Hugging Face.");
   }else{
     if(p)throw Error("Une génération est déjà en attente.");
     const scene=currentScene();if(!scene)throw Error("La scène n’existe plus.");
@@ -196,8 +205,8 @@ async function generate(resume){
     if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");p={...p,eventId:started.event_id};putPending(p);showQuota(started.quota);
   }
   if(!p.url){if(!p.eventId)throw Error("La demande précédente n’a pas renvoyé d’identifiant. Abandonne le suivi seulement après avoir vérifié le quota.");status(names[p.model]+" : génération en cours. Tu peux changer d’étape en laissant Video Studio ouvert.");p.url=await receive(p,secret);if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");putPending(p);}
-  await downloadAndAttach(p,p.url);
- }catch(e){status(e.message);}
+  await downloadAndAttach(p,p.url,secret);
+ }catch(e){if(e.providerStatus===403||e.httpStatus===403||e.httpStatus===410||e.httpStatus===404)$id("ai-download").hidden=true;status(e.message+(getPending()?.url?" Le suivi et le clip précédent restent conservés.":""));}
  finally{busy=false;sync();void refreshQuota();}
 }
 form.addEventListener("submit",e=>{e.preventDefault();void generate(false);});
