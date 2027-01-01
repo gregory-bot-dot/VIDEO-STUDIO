@@ -1,0 +1,58 @@
+// Pure, bounded helpers for the guided production. No calls, no media downloads.
+(function(root,factory){const helpers=factory(typeof module==="object"&&module.exports?require("./studio-assist.js"):root.StudioAssist);if(typeof module==="object"&&module.exports)module.exports=helpers;else root.StudioProduction=helpers;})(typeof globalThis!=="undefined"?globalThis:this,A=>{
+ "use strict";
+ const clean=(v,max=600)=>String(v??"").replace(/\s+/g," ").trim().slice(0,max);
+ const fold=s=>clean(s,3000).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+ const profiles=Object.freeze({calm:{label:"Posée",scale:1.12},neutral:{label:"Équilibrée",scale:1},dynamic:{label:"Dynamique",scale:.92}});
+ const styles=Object.freeze({documentary:{label:"Documentaire",font:35,line:45,weight:600,background:"rgba(0,0,0,.76)",outline:false},social:{label:"Réseaux sociaux",font:46,line:56,weight:800,background:"rgba(15,18,24,.82)",outline:false},minimal:{label:"Minimaliste",font:34,line:44,weight:600,background:"transparent",outline:true}});
+ const pick=(v,allowed,fallback)=>allowed.includes(v)?v:fallback;
+ function captionSettings(v){return {style:pick(v?.style,Object.keys(styles),"documentary"),size:pick(v?.size,["small","normal","large"],"normal"),color:pick(v?.color,["white","yellow"],"white"),position:pick(v?.position,["bottom","center"],"bottom")};}
+ function captionDesign(v){const c=captionSettings(v),s=styles[c.style],factor={small:.86,normal:1,large:1.16}[c.size];return {...s,...c,font:Math.round(s.font*factor),line:Math.round(s.line*factor),ink:c.color==="yellow"?"#ffe05c":"#ffffff"};}
+ function voiceProfile(s,topic=""){
+  const words=fold([topic,s?.title,s?.narration,s?.visual].filter(Boolean).join(" "));
+  if(/\b(hommage|triste|deuil|calme|paisible|meditation|relax|solennel|documentaire|science|scientifique|historique|histoire|astronomie|espace|lune|planete)\b/.test(words))return "calm";
+  if(/\b(sport|action|course|aventure|humour|drole|rigolo|comique|dynamique|rapide|energie|suspense|surprise|challenge)\b/.test(words))return "dynamic";
+  return "neutral";
+ }
+ // Non-security fingerprint, only for detecting edits; media keys change on replacement.
+ function fingerprint(values){let a=2166136261,b=0x9e3779b9;const s=JSON.stringify(values);for(let i=0;i<s.length;i++){a=Math.imul(a^s.charCodeAt(i),16777619);b=Math.imul(b^s.charCodeAt(i),2246822519);}return (a>>>0).toString(16)+":"+(b>>>0).toString(16);}
+ const basis=(s,topic)=>fingerprint([topic,s.title,s.visual,s.narration,s.subtitle,s.camera,s.movement]);
+ const reviewBasis=(s,topic,captions)=>fingerprint([basis(s,topic),s.duration,s.imageKey,s.imageUrl,s.hasImage,s.clipKey,s.clipUrl,s.hasClip,s.clipMuted,s.voiceKey,s.hasVoice,captionSettings(captions),s.productionPlan?.source,s.productionPlan?.query,s.productionPlan?.voice]);
+ function localPlan(s,topic,override){
+  const recommended=A.recommendation(s).source;
+  const source=recommended==="keep"?"keep":override?.source==="image"&&!A.hasImage(s)?recommended:pick(override?.source,["stock","ai","image"],recommended);
+  return {basis:basis(s,topic),source,query:clean(override?.query||A.localQuery(s),100),voice:voiceProfile(s,topic)};
+ }
+ function currentPlan(s,topic){const p=s?.productionPlan;return p?.basis===basis(s,topic)&&["keep","stock","ai","image"].includes(p.source)&&Object.hasOwn(profiles,p.voice)?p:null;}
+ function planApproved(s,topic){const p=currentPlan(s,topic);return !!p&&s.planApproved===fingerprint([p.basis,p.source,p.query,p.voice]);}
+ const planToken=p=>fingerprint([p.basis,p.source,p.query,p.voice]);
+ function reviewed(s,topic,captions){return planApproved(s,topic)&&s.reviewApproved===reviewBasis(s,topic,captions);}
+ function blankScene(s){return !!s&&s.title==="Scène 1"&&!clean(s.narration)&&!clean(s.subtitle)&&!clean(s.visual)&&!s.hasImage&&!A.hasImage(s)&&!A.hasClip(s)&&!s.hasVoice&&!s.voiceKey&&Number(s.duration)===6;}
+ function canPropose(p){return !!clean(p?.topic)&&p?.scenes?.length===1&&blankScene(p.scenes[0])&&!p.source;}
+ const durationChoice=v=>[15,30,60,90].includes(Number(v))?Number(v):60;
+ function sceneCount(target){return Math.max(3,Math.min(12,Math.round(durationChoice(target)/7)));}
+ function storyboardMessages(topic,target){
+  const d=durationChoice(target),count=sceneCount(d);
+  return [{role:"system",content:"Tu prépares un storyboard vidéo vertical français. Retourne UNIQUEMENT un JSON valide avec une clé scenes, tableau de exactement "+count+" objets {title, narration, visual}. Titres courts, narration française adaptée à environ "+Math.round(d/count)+" secondes (environ "+Math.round(d/count*2.2)+" mots), description visuelle française concrète. Accroche, développement, conclusion. N'invente pas de chiffres, citations ou faits spécifiques non établis; signale les hypothèses, laisse les vérifications à l'utilisateur. Aucun média, URL, musique, instructions techniques ni markdown."},{role:"user",content:JSON.stringify({sujet:clean(topic,1000),duree_secondes:d})}];
+ }
+ function json(raw){return JSON.parse(String(raw??"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));}
+ function parseStoryboard(raw,target){
+  const d=durationChoice(target),count=sceneCount(d),r=json(raw);
+  if(!Array.isArray(r?.scenes)||r.scenes.length!==count)throw Error("Le storyboard proposé est incomplet. Aucun projet modifié.");
+  const parts=r.scenes.map(x=>{if(typeof x?.title!=="string"||typeof x?.narration!=="string"||typeof x?.visual!=="string")throw Error("Scène IA invalide.");const title=clean(x.title,80),narration=clean(x.narration,600),visual=clean(x.visual,500);if(!title||!narration||!visual)throw Error("Une scène proposée est vide.");return {title,narration,visual,subtitle:""};});
+  let used=0;return parts.map((p,i)=>{const duration=i===count-1?Math.round((d-used)*10)/10:Math.round(d/count*10)/10;used+=duration;return {...p,duration};});
+ }
+ function batchMessages(scenes,topic){
+  if(!scenes.length||scenes.length>12)throw Error("L’IA prépare jusqu’à 12 scènes à la fois.");
+  return [{role:"system",content:"Propose pour CHAQUE scène une source stock (plans réels), ai (événement fictif/spécifique), image (illustration disponible), et 3 à 5 mots-clés concrets en anglais pour les banques vidéo. Si clip existant, utilise keep. JSON strict {plans:[{index,source,query}]}, avec un index par scène, aucun markdown, aucune donnée privée ni URL."},{role:"user",content:JSON.stringify({topic:clean(topic,300),scenes:scenes.map((s,i)=>({index:i,title:clean(s.title,100),visual:clean(s.visual,260),narration:clean(s.narration,220),image:A.hasImage(s),clip:A.hasClip(s)}))})}];
+ }
+ function parseBatch(raw,count){
+  const r=json(raw);if(!Array.isArray(r?.plans)||r.plans.length!==count)throw Error("Propositions IA incomplètes.");
+  const map=new Map();for(const p of r.plans){const query=clean(p?.query,100);if(!Number.isInteger(p?.index)||p.index<0||p.index>=count||map.has(p.index)||!["stock","ai","image","keep"].includes(p.source)||typeof p.query!=="string")throw Error("Proposition IA invalide.");map.set(p.index,{source:p.source,query});}return Array.from({length:count},(_,i)=>map.get(i));
+ }
+ function tailProgress(sceneSeconds,clipSeconds,elapsedSeconds){
+  if(!Number.isFinite(clipSeconds)||clipSeconds<=0||!Number.isFinite(sceneSeconds)||sceneSeconds-clipSeconds<.15||elapsedSeconds<clipSeconds)return null;
+  return Math.max(0,Math.min(1,(elapsedSeconds-clipSeconds)/(sceneSeconds-clipSeconds)));
+ }
+ return {profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,storyboardMessages,parseStoryboard,batchMessages,parseBatch,tailProgress};
+});

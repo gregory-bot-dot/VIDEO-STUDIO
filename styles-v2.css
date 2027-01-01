@@ -32,3 +32,12 @@
 .stock-card .stock-actions{display:flex;flex-wrap:wrap;gap:8px}.stock-card a{overflow-wrap:anywhere}
 #stock-credits{padding-left:20px;overflow-wrap:anywhere}
 .scene-advice{margin:12px 0}.scene-advice .button{margin-top:8px}.scene-advice p{margin:6px 0}.preview-image{transform-origin:center center}
+/* Guided production and customizable captions */
+.production-panel{margin-bottom:16px}.production-panel h3{margin:12px 0 6px;font-size:1rem}
+.production-list{display:grid;gap:8px;margin-top:12px}.production-item{border:1px solid var(--line,#e1e5eb);border-radius:11px;padding:12px;background:#fff;overflow-wrap:anywhere}
+.production-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px}.production-row strong{flex:1;min-width:120px}.production-state{font-size:.75rem;font-weight:650;color:#5b6475;background:#f0f2f6;border-radius:20px;padding:4px 8px}
+.production-item[data-state=done] .production-state{background:#e5f5ec;color:#17603c}.production-item[data-state=ready] .production-state{background:#e6effc;color:#194c98}
+.production-item p{margin:6px 0}.production-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.production-actions .button{font-size:.79rem;min-height:36px;padding:8px 11px}.production-panel progress{width:100%}
+#production-review .button{margin-top:7px}.caption-options{display:grid;grid-template-columns:1fr 1.5fr;align-items:center;gap:8px}.caption-options .field-label{margin:0}.caption-options select{margin:0;min-width:0}
+.preview-copy{top:15px;bottom:auto;pointer-events:none}.preview-subtitle{position:absolute;z-index:3;left:8px;right:8px;bottom:40px;margin:0;padding:5px 6px;text-align:center;line-height:1.28;overflow-wrap:anywhere;border-radius:4px;pointer-events:none}.preview-subtitle:empty{display:none}.preview-subtitle[data-caption-position=center]{top:50%;bottom:auto;transform:translateY(-50%)}
+.preview-video{transform-origin:center center}

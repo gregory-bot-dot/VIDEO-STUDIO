@@ -62,10 +62,12 @@
   if(!Array.isArray(data.items))throw Error("Résultat de recherche invalide.");
   if(!prior)cachePut(k,data);return data;
  }
+ const P=window.StudioProduction;
+ const chosenVoice=()=>{if(!window.videoStudioVoiceProfilesReady?.())return "neutral";const p=$("voice-profile").value;return p==="auto"?P.voiceProfile(scene(),projectSnapshot().topic):Object.hasOwn(P.profiles,p)?p:"neutral";};
  const sourceNames={stock:"Vidéos libres",ai:"Clip IA",image:"Illustration animée",keep:"Clip existant"};
  function renderAdvice(s){
-  const a=window.StudioAssist.recommendation(s),validPlan=planAdvice&&planAdvice.signature===JSON.stringify([s?.title,s?.visual,s?.narration]);
-  const preferred=validPlan&&a.source!=="keep"&&(planAdvice.source!=="image"||window.StudioAssist.hasImage(s))?planAdvice.source:a.source;
+  const a=window.StudioAssist.recommendation(s),saved=s?P.currentPlan(s,projectSnapshot().topic):null,validPlan=planAdvice&&planAdvice.signature===JSON.stringify([s?.title,s?.visual,s?.narration]);
+  const preferred=a.source==="keep"?"keep":validPlan&&(planAdvice.source!=="image"||window.StudioAssist.hasImage(s))?planAdvice.source:saved&&saved.source!=="keep"&&(saved.source!=="image"||window.StudioAssist.hasImage(s))?saved.source:a.source;
   recommendedSource=preferred;
   $("scene-advice-label").textContent="Source conseillée : "+sourceNames[preferred];
   $("scene-advice-action").textContent={stock:"Rechercher les plans adaptés",ai:"Préparer un clip IA",image:"Voir l’animation locale",keep:"Voir le clip existant"}[preferred];
@@ -83,8 +85,8 @@
   const c=context(),s=scene(),signature=JSON.stringify([s.title,s.visual,s.narration]),unchanged=()=>matches(c)&&JSON.stringify([scene()?.title,scene()?.visual,scene()?.narration])===signature;
   selectTab("stock");work(true);stockStatus("Préparation des mots-clés de la scène…");
   try{
-   let q=window.StudioAssist.localQuery(s),local=true;
-   try{const plan=window.StudioAssist.parsePlan(await window.videoStudioPlanRequest(window.StudioAssist.planMessages(s,projectSnapshot().topic)));if(!unchanged())return;q=plan.query;planAdvice={...plan,signature};local=false;renderAdvice(s);}catch{}
+   const prepared=P.currentPlan(s,projectSnapshot().topic);let q=prepared?.query||window.StudioAssist.localQuery(s),local=true;
+   try{if(prepared?.query){local=false;}else{const plan=window.StudioAssist.parsePlan(await window.videoStudioPlanRequest(window.StudioAssist.planMessages(s,projectSnapshot().topic)));if(!unchanged())return;q=plan.query;planAdvice={...plan,signature};local=false;renderAdvice(s);}}catch{}
    if(!unchanged())return;
    if(!q){stockStatus("Ajoute une description de la scène ou des mots-clés.");return;}
    $("stock-query").value=q;const orientation=$("stock-portrait").checked?"portrait":"all";
@@ -98,7 +100,7 @@
    }
    if(results.some(r=>r.status==="fulfilled")){stockItems=items;renderStock();}
    if(needsKey)$("stock-credentials").open=true;
-   stockStatus((local?"Mots-clés locaux (IA texte indisponible). ":"Mots-clés proposés par l’IA. ")+messages.join(" · ")+". Choisis un clip ou modifie les mots-clés.");
+   stockStatus((local?"Mots-clés locaux (IA texte indisponible). ":prepared?.query?"Mots-clés du plan préparé. ":"Mots-clés proposés par l’IA. ")+messages.join(" · ")+". Choisis un clip ou modifie les mots-clés.");
   }catch(e){if(unchanged())stockStatus(e.message);}
   finally{work(false);}
  };
@@ -131,7 +133,7 @@
  }
  function showVoice(b,p,seconds){
   closeVoice();voiceBlob=b;voiceRecord=p;voiceSeconds=seconds;voiceUrl=URL.createObjectURL(b);$("voice-result").src=voiceUrl;$("voice-result-panel").hidden=false;$("voice-fit").checked=true;
-  voiceStatus("Voix prête · "+seconds.toFixed(1)+" s. Écoute puis valide : la durée sera adaptée à la voix si l’option reste cochée.");
+  voiceStatus("Voix "+(P.profiles[p.profile]||P.profiles.neutral).label.toLowerCase()+" prête · "+seconds.toFixed(1)+" s. Écoute puis valide : la durée sera adaptée à la voix si l’option reste cochée.");
  }
  async function retrieveVoice(p,c){
   if(!p.url){if(!p.event_id)throw Error("Aucun identifiant de suivi reçu. Abandonne le suivi seulement si nécessaire.");voiceStatus("Synthèse vocale gratuite en cours…");const result=await(await request("voice/result",{event_id:p.event_id})).json();if(!matches(c))throw Error("Scène modifiée.");p={...p,url:result.url};writePending(p,c);}
@@ -148,8 +150,8 @@
   work(true);
   try{
    if(!resume){
-    closeVoice();p={...c,text:n,oldVoice:s.voiceKey??null,uncertain:true};writePending(p,c);voiceStatus("Envoi du texte au moteur CPU gratuit…");
-    try{const result=await(await request("voice/start",{text:n})).json();if(!/^[a-f0-9]{32}$/i.test(result.event_id||""))throw Error("Identifiant voix absent.");p={...p,event_id:result.event_id,uncertain:false};writePending(p,c);}
+    closeVoice();p={...c,text:n,profile:chosenVoice(),oldVoice:s.voiceKey??null,uncertain:true};writePending(p,c);voiceStatus("Envoi du texte au moteur CPU gratuit…");
+    try{const result=await(await request("voice/start",{text:n,profile:p.profile})).json();if(!/^[a-f0-9]{32}$/i.test(result.event_id||""))throw Error("Identifiant voix absent.");p={...p,event_id:result.event_id,uncertain:false};writePending(p,c);}
     catch(e){if([400,401,403,413,429].includes(e.httpStatus))writePending(null,c);throw e;}
    }
    if(!p||p.text!==n)throw Error("La narration d’origine a changé. Abandonne ce suivi.");
@@ -179,13 +181,15 @@
    try{await navigator.clipboard.writeText(credits.map(({i,source})=>"Scène "+(i+1)+" : "+providerName(source.provider)+" — "+source.author+" — "+source.page).join("\n"));$("stock-credit-status").textContent="Crédits copiés.";}catch{$("stock-credit-status").textContent="Copie les liens manuellement.";}
   };
  }
+ $("voice-profile").onchange=()=>window.refreshStudioMedia?.();
  window.refreshStockCredits=refreshCredits;
  window.refreshStudioMedia=()=>{
   const c=context(),s=scene(),key=JSON.stringify(c);
-  if(currentKey!==key&&!working){currentKey=key;planAdvice=null;stockItems=[];renderStock();closeVoice();$("stock-query").value=String(s?.visual||s?.title||"").slice(0,100);stockStatus("Recherche par mots-clés, puis choisis un clip.");voiceStatus("Aucune voix générée pour cette sélection.");}
+  if(currentKey!==key&&!working){currentKey=key;planAdvice=null;stockItems=[];$("voice-profile").value="auto";renderStock();closeVoice();$("stock-query").value=(s&&P.currentPlan(s,projectSnapshot().topic)?.query)||String(s?.visual||s?.title||"").slice(0,100);stockStatus("Recherche par mots-clés, puis choisis un clip.");voiceStatus("Aucune voix générée pour cette sélection.");}
   const p=pending(),disabled=blocked();renderAdvice(s);$("scene-search").disabled=disabled;$("scene-advice-action").disabled=working||editorBusy()||!!window.videoStudioMediaBlocked?.()||!s||(recommendedSource==="stock"&&disabled);$("voice-scene-text").textContent=s?.narration||"Ajoute une narration dans le storyboard.";
   $("stock-search").disabled=disabled;$("stock-provider").disabled=working;$("stock-query").disabled=working;$("stock-key").disabled=working;$("stock-portrait").disabled=working;
   for(const button of $("stock-results").querySelectorAll(".stock-use"))button.disabled=disabled;
+  $("voice-profile").disabled=working||!!p||!window.videoStudioVoiceProfilesReady?.();$("voice-profile-note").textContent=window.videoStudioVoiceProfilesReady?.()?"Débit proposé : "+P.profiles[chosenVoice()].label+" (même voix française).":"Débit standard tant que le nouveau moteur vocal n’est pas confirmé." ;
   $("voice-generate").disabled=disabled||!!p||!String(s?.narration||"").trim();
   $("voice-resume").hidden=!p?.event_id||!!voiceBlob;$("voice-resume").disabled=disabled;
   $("voice-forget").textContent=voiceBlob?"Refuser cette voix":"Abandonner le suivi voix";$("voice-forget").hidden=!p;$("voice-forget").disabled=working;

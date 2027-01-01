@@ -3,7 +3,7 @@
  "use strict";
  const clean=(v,max=600)=>String(v??"").replace(/\s+/g," ").trim().slice(0,max);
  const fold=s=>clean(s,2000).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
- const hasImage=s=>!!(s?.imageKey||s?.imageUrl);
+ const hasImage=s=>!!(s?.hasImage||s?.imageKey||s?.imageUrl);
  const hasClip=s=>!!(s?.hasClip||s?.clipKey||s?.clipUrl);
  function recommendation(s){
   if(hasClip(s))return {source:"keep",reason:"Un clip existe déjà : conserve-le sauf remplacement volontaire."};

@@ -49,3 +49,15 @@ test("animation locale optionnelle : zoom et panoramique ne modifient que le cad
  assert.deepEqual(rect("zoom",0),rect("none",0));
  assert.ok(rect("zoom",1)[2]>720);assert.ok(rect("pan",0)[0]<rect("pan",1)[0]);
 });
+test("rendu hybride : le clip reste natif, puis illustration animée ou image finale",()=>{
+ const source=code.slice(code.indexOf("function fitRect"),code.indexOf("async function prepareScene"));
+ const A=require("../studio-assist.js"),P=require("../studio-production-logic.js"),calls=[];
+ const context=vm.createContext({window:{StudioAssist:A,StudioProduction:P},cueCache:new WeakMap(),ctx:{fillRect(){},fillText(){},drawImage(src,...rect){calls.push([src.id,...rect])},measureText:t=>({width:t.length*10})},scene:{title:"Océan",duration:8},clip:{id:"clip",readyState:2,duration:3,videoWidth:720,videoHeight:1280},img:{id:"image",naturalWidth:720,naturalHeight:1280},frame:{id:"last-frame",width:720,height:1280}});
+ vm.runInContext("const W=720,H=1280;"+source,context);
+ vm.runInContext('draw(ctx,scene,img,clip,2000,8000,false,true,"auto")',context);
+ assert.equal(calls.at(-1)[0],"clip");assert.equal(calls.at(-1)[3],720);
+ vm.runInContext('draw(ctx,scene,img,clip,6000,8000,false,true,"auto")',context);
+ assert.equal(calls.at(-1)[0],"image");assert.ok(calls.at(-1)[3]>720);
+ vm.runInContext('draw(ctx,scene,null,clip,6000,8000,false,true,"auto",null,frame)',context);
+ assert.equal(calls.at(-1)[0],"last-frame");assert.ok(calls.at(-1)[3]>720);
+});
