@@ -1,0 +1,174 @@
+/* Native image workshop: one explicit request to Storylab's existing authenticated proxy. */
+(function(root,factory){
+ const H=factory();if(typeof module==="object"&&module.exports){module.exports=H;return;}
+ const $=id=>document.getElementById(id);if(!$("native-image-panel"))return;
+ const API="https://storylab-api.pasquet-gregory.workers.dev/agnes/images/generations";
+ const AUTH="https://gregory-bot-dot.github.io/mon-site/firebase-auth.js";
+ const PAUSE="storylab_agnes_retry_at_v1";
+ let busy=false,committing=false,loading=false,result=null,previewUrl="",memoryPause=0;
+ const status=t=>{$("native-image-status").textContent=t;};
+ const user=()=>root.storylabAuth?.getCurrentUser?.()||null;
+ const selected=()=>root.videoStudioMediaScene?.()||selectedCard();
+ const blocked=()=>editorBusy()||root.videoAIWorking?.()||root.studioMediaWorking?.()||root.videoStudioMediaBlocked?.()||root.studioStorylabWorking?.();
+ const pauseUntil=()=>{try{return Math.max(memoryPause,H.validTime(localStorage.getItem(PAUSE)));}catch{return memoryPause;}};
+ function pause(seconds){memoryPause=Math.max(pauseUntil(),Date.now()+seconds*1000);try{localStorage.setItem(PAUSE,String(memoryPause));}catch{}}
+ function cooldownText(){const seconds=Math.ceil((pauseUntil()-Date.now())/1000);return seconds>0?"Agnes en pause : "+Math.ceil(seconds/60)+" min environ. Aucun essai automatique.":"";}
+ function refresh(){
+  const u=user(),cooldown=cooldownText();
+  $("native-image-auth-status").textContent=loading?"Chargement de la connexion Storylab…":u?"Compte Storylab connecté.":root.storylabAuth?"Compte Storylab non connecté.":"Connexion Storylab non chargée.";
+  const connect=$("native-image-connect");connect.disabled=loading||busy||committing||!!u;
+  connect.textContent=u?"Google Storylab connecté":root.storylabAuth?"Se connecter avec Google":"Charger la connexion Google";
+  $("native-image-generate").disabled=busy||committing||!u||!$("native-image-free").checked||!!cooldown;
+  for(const id of ["native-image-mode","native-image-style","native-image-ratio","native-image-prompt","native-image-prepare","native-image-file","native-image-free"])$(id).disabled=busy||committing;
+  $("native-image-fetch").disabled=busy||committing;
+  $("native-image-use").disabled=busy||committing||!result?.blob||!result?.target;
+  if(cooldown&&!busy&&!committing&&!result)status(cooldown);
+ }
+ root.studioImageWorking=()=>committing;
+ function syncCommit(v){committing=v;controls();root.refreshVideoAIControls?.();root.refreshStudioProduction?.();refresh();}
+ function clear(){
+  result=null;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl="";
+  $("native-image-preview").removeAttribute("src");$("native-image-preview").hidden=true;
+  $("native-image-download").removeAttribute("href");$("native-image-download").hidden=true;
+  $("native-image-remote").removeAttribute("href");$("native-image-remote").hidden=true;
+  $("native-image-fetch").hidden=true;$("native-image-output").hidden=true;refresh();
+ }
+ function capture(){
+  if($("native-image-mode").value==="standalone")return {target:null,label:"Image indépendante"};
+  const s=selected(),p=projectSnapshot();if(!s)throw Error("Sélectionne d'abord une scène.");
+  return {target:{projectId:p.id,sceneId:s.id},label:(p.title||"Projet sans titre")+" · "+s.title};
+ }
+ function same(t){return H.sameTarget(t,projectId,selected()?.id);}
+ async function readable(blob){
+  const u=URL.createObjectURL(blob);
+  try{await new Promise((resolve,reject)=>{
+   const image=new Image();let done=false;const timer=setTimeout(()=>finish(Error("Image illisible.")),10000);
+   function finish(error){if(done)return;done=true;clearTimeout(timer);image.onload=image.onerror=null;error?reject(error):resolve();}
+   image.onload=()=>{const w=image.naturalWidth,h=image.naturalHeight;finish(w>0&&h>0&&w*h<=40000000?null:Error("Dimensions image incompatibles."));};
+   image.onerror=()=>finish(Error("Image illisible."));image.src=u;
+  });return blob;}finally{URL.revokeObjectURL(u);}
+ }
+ function present(record){
+  clear();result=record;
+  $("native-image-output").hidden=false;$("native-image-target").textContent="Destination : "+record.label;
+  if(record.blob){
+   previewUrl=URL.createObjectURL(record.blob);$("native-image-preview").src=previewUrl;$("native-image-preview").hidden=false;
+   const d=$("native-image-download");d.href=previewUrl;d.download="studio-image."+H.extension(record.blob.type);d.hidden=false;
+  }else if(record.url){
+   $("native-image-remote").href=record.url;$("native-image-remote").hidden=false;$("native-image-fetch").hidden=false;
+  }
+  refresh();
+ }
+ async function loadConnection(){
+  if(loading||busy||committing)return;
+  if(root.storylabAuth){try{await root.storylabAuth.signIn();status("Connexion Storylab vérifiée. Confirme ton forfait gratuit.");}catch{status("Connexion Google non terminée. Réessaie manuellement.");}finally{refresh();}return;}
+  loading=true;refresh();
+  try{await import(AUTH);if(!root.storylabAuth)throw Error("Connexion indisponible");status("Connexion chargée. Si nécessaire, clique à nouveau pour te connecter avec Google.");}
+  catch{status("Impossible de charger la connexion Storylab. Ouvre Storylab pour vérifier ton compte.");}
+  finally{loading=false;refresh();}
+ }
+ $("native-image-connect").onclick=()=>void loadConnection();
+ root.addEventListener("storylab-auth-state",()=>{if(result?.owner&&result.owner!==user()?.uid){clear();status("Le compte Storylab a changé. L’aperçu précédent a été retiré.");}refresh();});
+ root.addEventListener("storage",e=>{if(e.key===PAUSE)refresh();});
+ $("native-image-free").onchange=refresh;
+ $("native-image-mode").onchange=()=>{const independent=$("native-image-mode").value==="standalone";status(independent?"Image indépendante : écris une description, puis télécharge le résultat.":"La prochaine génération sera liée à la scène sélectionnée.");};
+ $("native-image-prepare").onclick=()=>{
+  if(busy||committing)return;
+  const s=selected(),p=projectSnapshot();if(!s)return status("Sélectionne d'abord une scène.");
+  try{$("native-image-prompt").value=H.scenePrompt(s,p);$("native-image-ratio").value=H.ratio(p.format);$("native-image-mode").value="scene";status("Description prête. Modifie-la si nécessaire.");}
+  catch(e){status(e.message);}
+ };
+ $("native-image-generate").onclick=async()=>{
+  if(busy||committing||blocked())return status("Termine le traitement en cours.");
+  if(cooldownText())return status(cooldownText());
+  if(!$("native-image-free").checked)return status("Confirme que tes clés Agnes ne peuvent entraîner aucune facturation.");
+  const u=user();if(!u)return status("Connecte ton compte Storylab.");
+  let target,payload;
+  try{target=capture();payload=H.payload($("native-image-prompt").value,$("native-image-style").value,$("native-image-ratio").value);}
+  catch(e){return status(e.message);}
+  busy=true;refresh();status("Génération d’une image avec le serveur Storylab…");
+  try{
+   const token=await u.getIdToken(true);
+   if(user()?.uid!==u.uid)throw Error("Compte modifié.");
+   if(cooldownText())throw Error(cooldownText());
+   if(!$("native-image-free").checked)throw Error("Forfait gratuit non confirmé.");
+   const response=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify(payload),credentials:"omit",redirect:"error",cache:"no-store"});
+   const kind=response.headers.get("X-Storylab-Agnes-Kind")||"";
+   if(response.status===429||kind==="cloudflare_1015"||kind==="agnes_quota_reported"){
+    let data={};try{data=await response.json();}catch{}
+    pause(H.retrySeconds(response.headers.get("Retry-After"),data.retryAfter));throw Error(cooldownText());
+   }
+   if(!response.ok)throw Error(response.status===404?"Aucune clé serveur disponible. Configure Agnes dans Storylab.":"Agnes indisponible (HTTP "+response.status+"). Aucun nouvel essai automatique.");
+   const raw=await response.text();if(raw.length>H.MAX_ENCODED+10000)throw Error("Réponse image trop volumineuse.");
+   let data;try{data=JSON.parse(raw);}catch{throw Error("Réponse Agnes non exploitable.");}const item=data?.data?.[0];
+   if(user()?.uid!==u.uid)throw Error("Compte modifié : résultat non conservé.");
+   if(item?.b64_json){
+    const blob=await readable(H.decode(item.b64_json));if(user()?.uid!==u.uid)throw Error("Compte modifié.");present({...target,owner:u.uid,blob});
+    status("Image prête. Vérifie-la avant de l’associer ou de la télécharger.");
+   }else if(item?.url){
+    const url=H.safeURL(item.url);present({...target,owner:u.uid,url});
+    status("Agnes a fourni un lien. Récupère l’image sans nouvelle génération, ou ouvre-la pour la télécharger.");
+   }else throw Error("Aucune image exploitable dans la réponse.");
+  }catch(e){status("Génération non finalisée : "+e.message+" L’aperçu précédent reste disponible si présent.");}
+  finally{busy=false;refresh();}
+ };
+ $("native-image-fetch").onclick=async()=>{
+  if(busy||committing||!result?.url)return;
+  const record=result;if(record.owner&&user()?.uid!==record.owner)return clear();
+  busy=true;refresh();status("Récupération du fichier existant, sans génération…");
+  try{
+   const r=await fetch(record.url,{credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",cache:"no-store"});
+   if(!r.ok||Number(r.headers.get("Content-Length"))>H.MAX_BYTES)throw Error("Téléchargement indisponible ou trop volumineux.");
+   const blob=await readable(await H.file(await r.blob()));if(result!==record||(record.owner&&user()?.uid!==record.owner))throw Error("Résultat modifié.");
+   present({...record,blob});status("Image récupérée.");
+  }catch{status("Récupération directe impossible. Ouvre le lien, télécharge l’image puis importe-la depuis Fichiers. Aucun nouvel essai IA.");}
+  finally{busy=false;refresh();}
+ };
+ $("native-image-file").onchange=async()=>{
+  if(busy||committing)return;
+  const file=$("native-image-file").files[0];$("native-image-file").value="";if(!file)return;
+  let dest;try{dest=capture();}catch(e){return status(e.message);}
+  busy=true;refresh();try{const blob=await readable(await H.file(file));present({...dest,blob});status("Image locale prête, sans appel IA.");}
+  catch(e){status("Image non importée : "+e.message);}finally{busy=false;refresh();}
+ };
+ $("native-image-use").onclick=async()=>{
+  const record=result;if(busy||committing||blocked()||!record?.blob||!record.target)return;
+  if(record.owner&&user()?.uid!==record.owner){clear();return status("Compte modifié.");}
+  if(!same(record.target))return status("Reviens au projet et à la scène d’origine pour associer cette image.");
+  const old=selected();
+  if((old.hasImage||old.imageKey||old.imageUrl)&&!confirm("Remplacer l’illustration actuelle ? Le clip et la narration restent intacts."))return;
+  const key=crypto.randomUUID()+":image";let staged=false,committed=false;
+  syncCommit(true);stopPlayback();
+  try{
+   await imageDb("put",key,record.blob);staged=true;
+   const i=scenes.findIndex(s=>s===old);
+   if(i<0||!same(record.target)||result!==record||(record.owner&&user()?.uid!==record.owner))throw Error("Destination modifiée.");
+   scenes[i]={...old,imageKey:key,imageUrl:"",hasImage:true};
+   try{persist();committed=true;}catch(e){scenes[i]=old;throw e;}
+   try{await renderScenes();}catch{}
+   status("Illustration associée à la scène. Les autres médias restent intacts.");
+  }catch(e){if(staged&&!committed)await removeStagedMedia([key]);status("Association impossible : "+e.message);}
+  finally{syncCommit(false);}
+ };
+ root.addEventListener("pageshow",refresh);
+ setInterval(()=>{if($("native-image-panel").open)refresh();},15000);
+ refresh();
+})(typeof globalThis!=="undefined"?globalThis:this,()=>{
+ "use strict";
+ const MAX_BYTES=8*1024*1024,MAX_ENCODED=Math.ceil(MAX_BYTES/3)*4;
+ const RATIOS=["9:16","16:9","1:1"];
+ const STYLES={realistic:"Rendu cinématographique réaliste, éclairage naturel.",documentary:"Style documentaire, éléments visuels précis et lisibles.",animation:"Illustration originale, animation stylisée, formes et couleurs cohérentes.",fantasy:"Univers fantastique original, ambiance immersive.",free:""};
+ const clean=(v,n)=>typeof v==="string"?v.replace(/\s+/g," ").trim().slice(0,n):"";
+ function ratio(v){return RATIOS.includes(v)?v:"9:16";}
+ function scenePrompt(s,p){const visual=clean(s?.visual,950)||clean(s?.title,180);if(!visual||/^scène \d+$/i.test(visual))throw Error("Ajoute une description à la scène ou saisis un prompt libre.");return ["Sujet : "+visual,clean(p?.topic,220)?"Contexte : "+clean(p.topic,220):"",clean(s?.camera,150)?"Cadrage : "+clean(s.camera,150):""].filter(Boolean).join(". ").slice(0,1600);}
+ function payload(prompt,style,format){const text=clean(prompt,1600);if(!text||!Object.hasOwn(STYLES,style)||!RATIOS.includes(format))throw Error("Description ou paramètres invalides.");return {model:"agnes-image-2.5-flash",prompt:[text,STYLES[style],"Sans texte incrusté ni logo."].filter(Boolean).join(" "),size:"1K",ratio:format,extra_body:{response_format:"b64_json"}};}
+ function validTime(v){const x=Number(v);return Number.isFinite(x)&&x>0?x:0;}
+ function retrySeconds(...hints){const now=Date.now();return Math.max(30,...hints.map(v=>{if(v===null||v===undefined||v==="")return 0;const n=Number(v);if(Number.isFinite(n))return Math.max(0,Math.ceil(n));const d=Date.parse(v);return Number.isFinite(d)?Math.max(0,Math.ceil((d-now)/1000)):0;}));}
+ function sameTarget(t,p,s){return !!(t&&typeof t.projectId==="string"&&typeof t.sceneId==="string"&&t.projectId===p&&t.sceneId===s);}
+ function mime(a){if(a.length>=8&&[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v))return"image/png";if(a.length>=3&&a[0]===255&&a[1]===216&&a[2]===255)return"image/jpeg";if(a.length>=12&&String.fromCharCode(...a.slice(0,4))==="RIFF"&&String.fromCharCode(...a.slice(8,12))==="WEBP")return"image/webp";throw Error("Format image non reconnu (PNG, JPEG ou WebP requis).");}
+ function decode(value){if(typeof value!=="string"||!value.length||value.length>MAX_ENCODED||!(/^[A-Za-z0-9+/]+={0,2}$/).test(value))throw Error("Données image invalides.");const raw=atob(value);if(!raw.length||raw.length>MAX_BYTES)throw Error("Image trop volumineuse.");const a=Uint8Array.from(raw,c=>c.charCodeAt(0));return new Blob([a],{type:mime(a)});}
+ async function file(blob){if(!(blob instanceof Blob)||!blob.size||blob.size>MAX_BYTES)throw Error("Fichier vide ou supérieur à 8 Mio.");const a=new Uint8Array(await blob.slice(0,12).arrayBuffer());return new Blob([blob],{type:mime(a)});}
+ function safeURL(value){const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||!u.hostname.includes(".")||/^[\d.]+$/.test(u.hostname)||/\.(?:local|localhost|internal|test|invalid)$/i.test(u.hostname))throw Error("Lien image non autorisé.");return u.href;}
+ function extension(t){return t==="image/jpeg"?"jpg":t==="image/webp"?"webp":"png";}
+ return {MAX_BYTES,MAX_ENCODED,ratio,scenePrompt,payload,validTime,retrySeconds,sameTarget,mime,decode,file,safeURL,extension};
+});

@@ -39,7 +39,7 @@
   finally{ideaBusy=false;$("creative-ai").disabled=$("creative-local").disabled=$("creative-theme").disabled=false;}
  };
  $("creative-board").onclick=()=>root.goStudioStep?.("storyboard");
- $("creative-images").onclick=()=>{root.goStudioStep?.("ai");$("storylab-image-card").open=true;$("storylab-image-card").scrollIntoView?.({block:"start"});};
+ $("creative-images").onclick=()=>{root.goStudioStep?.("ai");$("native-image-panel").open=true;$("native-image-panel").scrollIntoView?.({block:"start"});};
  $("creative-flow").onclick=()=>{root.goStudioStep?.("ai");$("creative-flow-panel").open=true;$("creative-flow-panel").scrollIntoView?.({block:"start"});};
  function currentScene(){return root.videoStudioMediaScene?.()||selectedCard();}
  function matched(){return H.matchTarget(flowTarget,projectId,currentScene()?.id);}

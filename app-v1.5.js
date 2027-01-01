@@ -240,7 +240,7 @@ function mediaKey(scene,kind){return scene[kind+"Key"]||scene.id+(kind==="image"
 function readSceneMedia(scene,kind){return imageDb("get",mediaKey(scene,kind));}
 function selectedCard(){return scenes[selectedIndex];}
 function selectScene(index){if(!Number.isInteger(index)||index<0||index>=scenes.length)return false;stopPlayback();selectedIndex=index;highlightSceneCards();window.onStudioSelection?.();return !window.studioActiveStep||window.studioActiveStep==="edit"?renderPreview():true;}
-function editorBusy(){return importing||savingScene||backupWorking||restoring||projectWorking||!!window.studioExportWorking?.()||!!window.studioProductionWorking?.()||!!window.studioQualityWorking?.()||!!window.studioStorylabWorking?.();}
+function editorBusy(){return importing||savingScene||backupWorking||restoring||projectWorking||!!window.studioExportWorking?.()||!!window.studioProductionWorking?.()||!!window.studioQualityWorking?.()||!!window.studioStorylabWorking?.()||!!window.studioImageWorking?.();}
 
 let previewEpoch=0,playEpoch=0,prepared=false,playing=false,elapsed=0,startedAt=0,tickId=0,previewUrls=[],savingScene=false,backupWorking=false,restoring=false,clockRunning=false,pendingAuto=false;
 const video=$("preview-video"),voice=$("preview-voice"),playButton=$("play-project"),stopButton=$("stop-project");
