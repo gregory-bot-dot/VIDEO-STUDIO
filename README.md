@@ -131,3 +131,10 @@ L’image est prévisualisée, téléchargeable ou associée explicitement à la
 ## V2.9.1 — Agnes en direct (par défaut)
 
 Le module Images utilise par défaut `https://apihub.agnes-ai.com/v1/images/generations` sans passer par le serveur Storylab. La première clé Agnes existante est récupérée depuis le stockage local partagé de Storylab sur la même origine, sans l'afficher ; à défaut, une clé peut être saisie dans le champ masqué et n'est pas enregistrée par Studio créatif. Le mode direct ne nécessite pas de connexion Google Storylab. La clé part uniquement vers Agnes, via HTTPS et sans redirection ; aucun basculement automatique, aucune rotation de clés ni relance client. Le serveur historique reste une option manuelle, avec sa propre authentification. La confirmation d'absence de facturation et le délai de reprise partagé sont conservés (15 minutes par défaut en direct si aucune indication n'est donnée). Le fonctionnement réel reste soumis aux quotas et à la politique CORS d'Agnes.
+
+
+## V2.10 — référence Flow et clé locale persistante
+
+En mode direct, le bouton Enregistrer la clé conserve volontairement la clé Agnes dans le stockage local du navigateur (non chiffré), sans l’envoyer au serveur Storylab. Oublier la clé Studio ne supprime pas les clés Storylab existantes. La confirmation d’usage exclusivement gratuit reste requise.
+
+Flow : la référence peut venir de l’illustration locale d’une scène, du dernier aperçu image ou d’un fichier PNG/JPEG/WebP. L’image sélectionnée est prévisualisée, téléchargeable, liée à une scène et conservée dans un emplacement local de référence ; une nouvelle sélection remplace l’ancienne, sans modifier l’illustration de la scène. Si la sauvegarde locale échoue, elle reste disponible dans la page. Pour le compte Flow gratuit, le téléchargement, l’ajout de l’image, la génération et la récupération du MP4 sont manuels ; aucune API Flow n’est appelée. La référence peut aussi être préparée dans Wan, sans lancer automatiquement de GPU ; ce moteur utilise le quota Hugging Face et nécessite confirmation. Les tests simulent les interfaces et ne consomment pas de crédits réels.

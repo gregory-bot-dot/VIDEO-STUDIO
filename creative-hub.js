@@ -3,7 +3,8 @@
  const H=factory();if(typeof module==="object"&&module.exports){module.exports=H;return;}
  const $=id=>document.getElementById(id);
  if(!$("creative-title"))return;
- let ideaBusy=false,flowBusy=false,flowTarget=null;
+ let ideaBusy=false,flowBusy=false,flowTarget=null,reference=null,referenceUrl="",refBusy=false,refEpoch=0;
+ const referenceKey="video-studio.flow-reference.v1";
  const flowKey="video-studio.flow-draft.v1";
  const ideaStatus=t=>{$("creative-ideas-status").textContent=t;};
  const flowStatus=t=>{$("creative-flow-status").textContent=t;};
@@ -43,15 +44,94 @@
  $("creative-flow").onclick=()=>{root.goStudioStep?.("ai");$("creative-flow-panel").open=true;$("creative-flow-panel").scrollIntoView?.({block:"start"});};
  function currentScene(){return root.videoStudioMediaScene?.()||selectedCard();}
  function matched(){return H.matchTarget(flowTarget,projectId,currentScene()?.id);}
+ const refMatches=()=>H.matchTarget(reference?.target,projectId,currentScene()?.id);
+ function refStatus(t){$("creative-flow-ref-status").textContent=t;}
+ function updateReference(){
+  const show=$("creative-flow-mode").value==="image";
+  $("creative-flow-reference").hidden=!show;
+  const valid=!!reference?.blob&&refMatches();
+  $("creative-flow-ref-preview").hidden=!valid;
+  $("creative-flow-ref-download").hidden=!valid;
+  $("creative-flow-ref-clear").hidden=!reference;
+  $("creative-flow-wan").disabled=!valid||refBusy||flowBusy;
+  for(const id of ["creative-flow-ref-scene","creative-flow-ref-last","creative-flow-ref-file"])$(id).disabled=refBusy||flowBusy;
+  if(reference&&!valid)refStatus("Cette référence appartient à une autre scène. Sélectionne-la ou choisis une nouvelle image.");
+ }
+ function presentReference(record){
+  if(referenceUrl)URL.revokeObjectURL(referenceUrl);
+  reference=record;referenceUrl=record?.blob?URL.createObjectURL(record.blob):"";
+  const image=$("creative-flow-ref-preview"),download=$("creative-flow-ref-download");
+  if(referenceUrl){image.src=referenceUrl;download.href=referenceUrl;download.download="flow-reference."+H.imageExtension(record.blob.type);}
+  else{image.removeAttribute("src");download.removeAttribute("href");}
+  updateReference();
+ }
+ async function setReference(item){
+  if(refBusy||flowBusy||blocked())return refStatus("Termine le traitement en cours.");
+  const s=currentScene();if(!s)return refStatus("Sélectionne une scène.");
+  const target={projectId,sceneId:s.id},epoch=++refEpoch;
+  refBusy=true;updateReference();
+  try{
+   const blob=await H.referenceFile(item.blob);
+   if(epoch!==refEpoch||!H.matchTarget(target,projectId,currentScene()?.id))throw Error("La scène a changé.");
+   const record={target,blob,label:String(item.label||"Image choisie").slice(0,200),description:String(item.description||"").slice(0,1600)};
+   let persisted=false,newKey="flow-reference:"+crypto.randomUUID(),oldKey=null,staged=false;
+   try{
+    const old=JSON.parse(localStorage.getItem(referenceKey)||"null");oldKey=H.validRefKey(old?.key)?old.key:null;
+    await imageDb("put",newKey,blob);staged=true;
+    if(epoch!==refEpoch||!H.matchTarget(target,projectId,currentScene()?.id))throw Error("La scène a changé.");
+    localStorage.setItem(referenceKey,JSON.stringify({target,key:newKey,label:record.label,description:record.description}));
+    persisted=true;
+    if(oldKey&&oldKey!==newKey)try{await imageDb("delete",oldKey);}catch{}
+   }catch{if(staged&&!persisted)try{await imageDb("delete",newKey);}catch{}}
+   if(epoch!==refEpoch||!H.matchTarget(target,projectId,currentScene()?.id))throw Error("La scène a changé.");
+   invalidate();$("creative-flow-prompt").value="";presentReference(record);
+   refStatus(record.label+(persisted?" · image conservée sur cet appareil.":" · image disponible dans cette page uniquement."));
+   flowStatus("Image choisie. Prépare le prompt puis télécharge l’image pour l’importer dans Flow.");
+  }catch(e){refStatus("Image non sélectionnée : "+e.message);}
+  finally{refBusy=false;updateReference();}
+ }
+ async function restoreReference(){
+  const epoch=refEpoch;
+  try{
+   const saved=JSON.parse(localStorage.getItem(referenceKey)||"null");if(!H.validRefKey(saved?.key)||saved.target?.projectId!==projectId||!scenes.some(s=>s.id===saved.target.sceneId))return;
+   const blob=await imageDb("get",saved.key);if(!blob||epoch!==refEpoch||refBusy)return;
+   const validBlob=await H.referenceFile(blob);if(epoch!==refEpoch||refBusy)return;
+   presentReference({target:saved.target,blob:validBlob,label:String(saved.label||"Image enregistrée"),description:String(saved.description||"")});
+   if(refMatches())refStatus("Image de référence récupérée.");
+  }catch{}
+ }
+ $("creative-flow-ref-scene").onclick=async()=>{
+  if(refBusy||flowBusy||blocked())return;
+  const s=currentScene(),p=projectId;if(!s)return refStatus("Sélectionne une scène.");
+  try{const blob=await readSceneMedia(s,"image");if(!blob)throw Error("Cette scène n’a pas d’image locale. Choisis une image générée ou un fichier.");if(p!==projectId||s.id!==currentScene()?.id)throw Error("La scène a changé.");await setReference({blob,label:"Illustration de "+s.title,description:s.visual||""});}catch(e){refStatus(e.message);}
+ };
+ $("creative-flow-ref-last").onclick=()=>{const item=root.getStudioImageReference?.();if(!item)return refStatus("Aucune image générée disponible en aperçu. Génère ou importe une image.");void setReference(item);};
+ $("creative-flow-ref-file").onchange=()=>{const file=$("creative-flow-ref-file").files[0];$("creative-flow-ref-file").value="";if(file)void setReference({blob:file,label:file.name||"Image importée"});};
+ $("creative-flow-ref-clear").onclick=async()=>{
+  if(refBusy||flowBusy)return;++refEpoch;refBusy=true;updateReference();presentReference(null);invalidate();$("creative-flow-prompt").value="";
+  try{const saved=JSON.parse(localStorage.getItem(referenceKey)||"null");localStorage.removeItem(referenceKey);if(H.validRefKey(saved?.key))await imageDb("delete",saved.key);}catch{}
+  finally{refBusy=false;updateReference();refStatus("Référence retirée.");}
+ };
+ root.useStudioImageInFlow=async item=>{
+  if(refBusy||flowBusy||blocked())return;
+  $("creative-flow-mode").value="image";$("creative-flow-panel").open=true;updateReference();
+  await setReference(item);$("creative-flow-panel").scrollIntoView?.({block:"start"});
+ };
+ $("creative-flow-wan").onclick=()=>{if(!refMatches()||!reference?.blob)return refStatus("Choisis d’abord une image pour cette scène.");try{root.prepareStudioWanImage(reference.blob,reference.target);flowStatus("Image transmise à Wan. Vérifie le prompt, la connexion et le quota gratuit avant de générer.");}catch(e){flowStatus(e.message);}};
+ $("ai-scene-select").addEventListener("change",()=>{updateReference();});
+ root.refreshCreativeFlowReference=updateReference;
+ root.addEventListener("pageshow",()=>{updateReference();});
+ void restoreReference();
  function saveFlowDraft(){if(!flowTarget)return;try{localStorage.setItem(flowKey,JSON.stringify({target:flowTarget,mode:$("creative-flow-mode").value,seconds:$("creative-flow-seconds").value,prompt:$("creative-flow-prompt").value.slice(0,2000),label:$("creative-flow-target").textContent.slice(0,300)}));}catch{}}
  function invalidate(){flowTarget=null;try{localStorage.removeItem(flowKey);}catch{}$("creative-flow-file").value="";$("creative-flow-file").disabled=true;$("creative-flow-import").disabled=true;$("creative-flow-target").textContent="Aucune scène préparée.";}
- $("creative-flow-mode").onchange=$("creative-flow-seconds").onchange=()=>{invalidate();$("creative-flow-prompt").value="";flowStatus("Prépare à nouveau le prompt avec les nouveaux réglages.");};
+ $("creative-flow-mode").onchange=$("creative-flow-seconds").onchange=()=>{invalidate();$("creative-flow-prompt").value="";updateReference();flowStatus("Prépare à nouveau le prompt avec les nouveaux réglages.");};
  $("creative-flow-prepare").onclick=()=>{
   if(flowBusy||blocked()){flowStatus("Termine le traitement en cours.");return;}
   const s=currentScene(),p=projectSnapshot();
   if(!s){flowStatus("Sélectionne une scène.");return;}
   try{
-   const prompt=H.flowPrompt(s,p,$("creative-flow-mode").value,$("creative-flow-seconds").value);
+   const mode=$("creative-flow-mode").value;if(mode==="image"&&!refMatches())throw Error("Choisis l’image de référence pour cette scène avant de préparer le prompt.");
+   const prompt=H.flowPrompt(s,p,mode,$("creative-flow-seconds").value,reference?.description);
    flowTarget={projectId:p.id,sceneId:s.id};$("creative-flow-file").value="";$("creative-flow-file").disabled=false;$("creative-flow-import").disabled=true;
    $("creative-flow-prompt").value=prompt;$("creative-flow-target").textContent="Destination : "+(p.title||"Projet sans titre")+" · "+s.title;
    saveFlowDraft();flowStatus("Prompt prêt. Génère dans Flow puis télécharge le MP4 sur cet appareil.");
@@ -65,6 +145,7 @@
    flowStatus("Prompt récupéré. Sélectionne la scène de destination avant l’import.");
   }
  }catch{}
+ updateReference();
  $("creative-flow-copy").onclick=async()=>{const prompt=$("creative-flow-prompt").value.trim();if(!prompt||!matched()){flowStatus("Prépare le prompt pour la scène actuelle.");return;}
   try{await navigator.clipboard.writeText(prompt);flowStatus("Prompt copié.");}catch{$("creative-flow-prompt").focus();$("creative-flow-prompt").select();flowStatus("Sélectionne et copie le texte manuellement.");}
  };
@@ -99,15 +180,18 @@
  function localIdeas(theme){return (seed[theme]||seed.science).map(([title,description])=>({title,description}));}
  function ideaMessages(theme){return [{role:"system",content:"Propose exactement trois idées originales de vidéos courtes, concrètes et réalisables. Réponds uniquement en JSON : [{\"title\":\"titre (90 caractères max)\",\"description\":\"angle (400 caractères max)\"}]. Ne présente pas une hypothèse comme un fait. Pour le documentaire, ne donne pas de sources inventées ; indique les aspects à vérifier. Pour la fiction, annonce son caractère imaginaire. Réponds en français."},{role:"user",content:"Univers : "+(themes[theme]||themes.science)}];}
  function parseIdeas(raw){const rows=JSON.parse(String(raw??"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));if(!Array.isArray(rows)||rows.length!==3)throw Error("Réponse IA invalide.");return rows.map(r=>{const title=clean(r?.title,90),description=clean(r?.description,400);if(!title||!description)throw Error("Idée incomplète.");return {title,description};});}
- function flowPrompt(s,p,mode,seconds){
-  const visual=clean(s?.visual,800)||clean(s?.title,180);
-  if(!visual||/^scène \d+$/i.test(visual))throw Error("Ajoute une description visuelle ou un titre précis à cette scène.");
+ function flowPrompt(s,p,mode,seconds,referenceDescription=""){
+  let visual=clean(s?.visual,800)||clean(s?.title,180);
+  if(!visual||/^scène \d+$/i.test(visual)){if(mode==="image")visual=clean(referenceDescription,800)||"Animer naturellement le sujet et le décor visibles dans l’image fournie";else throw Error("Ajoute une description visuelle ou un titre précis à cette scène.");}
   if(!["text","image"].includes(mode)||![4,6,8].includes(Number(seconds)))throw Error("Réglages Flow invalides.");
   const format=["9:16","16:9","1:1"].includes(p?.format)?p.format:"9:16";
   return ["Créer un clip vidéo de "+Number(seconds)+" secondes, format "+format+".",clean(p?.topic,250)?"Contexte du projet : "+clean(p.topic,250)+".":"", "Plan : "+visual+".",mode==="image"?"Utiliser l’image de référence fournie comme point de départ ; conserver le sujet, les proportions et la composition.":"Créer une seule prise continue à partir de la description.",clean(s?.camera,180)?"Caméra : "+clean(s.camera,180)+".":"Caméra fluide, mouvement cohérent avec l’action.",clean(s?.movement,180)?"Mouvement : "+clean(s.movement,180)+".":"", "Sans texte incrusté, logos, voix ni musique."].filter(Boolean).join(" ").slice(0,2000);
  }
+ function imageExtension(t){return t==="image/jpeg"?"jpg":t==="image/webp"?"webp":"png";}
+ function validRefKey(k){return typeof k==="string"&&/^flow-reference:[a-f0-9-]{36}$/i.test(k);}
+ async function referenceFile(blob){if(!(blob instanceof Blob)||!blob.size||blob.size>8*1024*1024)throw Error("Image vide ou supérieure à 8 Mio.");const a=new Uint8Array(await blob.slice(0,12).arrayBuffer());let type;if(a.length>=8&&[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v))type="image/png";else if(a.length>=3&&a[0]===255&&a[1]===216&&a[2]===255)type="image/jpeg";else if(a.length>=12&&String.fromCharCode(...a.slice(0,4))==="RIFF"&&String.fromCharCode(...a.slice(8,12))==="WEBP")type="image/webp";else throw Error("Image PNG, JPEG ou WebP requise.");return new Blob([blob],{type});}
  function matchTarget(t,p,s){return !!(t&&typeof t.projectId==="string"&&typeof t.sceneId==="string"&&t.projectId===p&&t.sceneId===s);}
  function checkFile(f){if(!f||!Number.isFinite(f.size)||f.size<=0||f.size>25*1024*1024)throw Error("Fichier vide ou supérieur à 25 Mio.");if(f.type!=="video/mp4"&&!/\.mp4$/i.test(f.name||""))throw Error("Choisis un fichier MP4.");}
  function mp4Header(a){return !!(a&&a.length>=12&&a[4]===102&&a[5]===116&&a[6]===121&&a[7]===112);}
- return {localIdeas,ideaMessages,parseIdeas,flowPrompt,matchTarget,checkFile,mp4Header};
+ return {localIdeas,ideaMessages,parseIdeas,flowPrompt,matchTarget,checkFile,mp4Header,referenceFile,validRefKey,imageExtension};
 });

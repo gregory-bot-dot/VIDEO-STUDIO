@@ -5,12 +5,13 @@
  const API="https://storylab-api.pasquet-gregory.workers.dev/agnes/images/generations";
  const DIRECT="https://apihub.agnes-ai.com/v1/images/generations";
  const AUTH="https://gregory-bot-dot.github.io/mon-site/firebase-auth.js";
- const PAUSE="storylab_agnes_retry_at_v1";
+ const PAUSE="storylab_agnes_retry_at_v1",STUDIO_KEY="studio_creatif_agnes_key_v1";
  let busy=false,committing=false,loading=false,result=null,previewUrl="",memoryPause=0;
  const status=t=>{$("native-image-status").textContent=t;};
  const user=()=>root.storylabAuth?.getCurrentUser?.()||null;
  const direct=()=>$("native-image-transport").value!=="worker";
- const directKey=()=>{const entered=$("native-image-key").value.trim();if(entered)return H.validKey(entered)?entered:"";try{return H.savedKey(localStorage.getItem("storylab_keys"));}catch{return "";}};
+ const localStudioKey=()=>{try{const k=localStorage.getItem(STUDIO_KEY);return H.validKey(k)?k:"";}catch{return "";}};
+ const directKey=()=>{const entered=$("native-image-key").value.trim();if(entered)return H.validKey(entered)?entered:"";const own=localStudioKey();if(own)return own;try{return H.savedKey(localStorage.getItem("storylab_keys"));}catch{return "";}};
  const selected=()=>root.videoStudioMediaScene?.()||selectedCard();
  const blocked=()=>editorBusy()||root.videoAIWorking?.()||root.studioMediaWorking?.()||root.videoStudioMediaBlocked?.()||root.studioStorylabWorking?.();
  const pauseUntil=()=>{try{return Math.max(memoryPause,H.validTime(localStorage.getItem(PAUSE)));}catch{return memoryPause;}};
@@ -19,12 +20,15 @@
  function refresh(){
   const u=user(),cooldown=cooldownText(),isDirect=direct(),key=isDirect?directKey():"";
   $("native-image-direct").hidden=!isDirect;$("native-image-worker").hidden=isDirect;
-  $("native-image-key-status").textContent=key?($("native-image-key").value.trim()?"Clé saisie pour cette session.":"Clé Storylab trouvée sur cet appareil."):"Aucune clé valide : saisis ta clé Agnes ou configure-la dans Storylab.";
+  $("native-image-key-status").textContent=key?($("native-image-key").value.trim()?"Clé saisie pour cette session.":localStudioKey()?"Clé Studio enregistrée sur cet appareil.":"Clé Storylab trouvée sur cet appareil."):"Aucune clé valide : saisis ta clé Agnes ou configure-la dans Storylab.";
   $("native-image-auth-status").textContent=loading?"Chargement de la connexion Storylab…":u?"Compte Storylab connecté.":root.storylabAuth?"Compte Storylab non connecté.":"Connexion Storylab non chargée.";
   const connect=$("native-image-connect");connect.disabled=isDirect||loading||busy||committing||!!u;
   connect.textContent=u?"Google Storylab connecté":root.storylabAuth?"Se connecter avec Google":"Charger la connexion Google";
   $("native-image-generate").disabled=busy||committing||(isDirect?!key:!u)||!$("native-image-free").checked||!!cooldown;
   for(const id of ["native-image-transport","native-image-key","native-image-mode","native-image-style","native-image-ratio","native-image-prompt","native-image-prepare","native-image-file","native-image-free"])$(id).disabled=busy||committing;
+  $("native-image-key-save").disabled=busy||committing||!H.validKey($("native-image-key").value.trim());
+  $("native-image-key-forget").disabled=busy||committing||!localStudioKey();
+  $("native-image-flow").disabled=busy||committing||!result?.blob;
   $("native-image-fetch").disabled=busy||committing;
   $("native-image-use").disabled=busy||committing||!result?.blob||!result?.target;
   if(cooldown&&!busy&&!committing&&!result)status(cooldown);
@@ -74,9 +78,17 @@
  }
  $("native-image-connect").onclick=()=>void loadConnection();
  root.addEventListener("storylab-auth-state",()=>{if(result?.owner&&result.owner!==user()?.uid){clear();status("Le compte Storylab a changé. L’aperçu précédent a été retiré.");}refresh();});
- root.addEventListener("storage",e=>{if(e.key==="storylab_keys")$("native-image-free").checked=false;if(e.key===PAUSE||e.key==="storylab_keys")refresh();});
+ root.addEventListener("storage",e=>{if(e.key==="storylab_keys"||e.key===STUDIO_KEY)$("native-image-free").checked=false;if(e.key===PAUSE||e.key==="storylab_keys"||e.key===STUDIO_KEY)refresh();});
  $("native-image-free").onchange=refresh;
  $("native-image-key").oninput=()=>{$("native-image-free").checked=false;refresh();};
+ $("native-image-key-save").onclick=()=>{
+  const key=$("native-image-key").value.trim();if(busy||committing||!H.validKey(key))return;
+  try{localStorage.setItem(STUDIO_KEY,key);if(localStudioKey()!==key)throw Error();$("native-image-key").value="";status("Clé enregistrée sur cet appareil.");}
+  catch{status("Le navigateur n’a pas autorisé l’enregistrement de la clé. Elle reste disponible dans cette page.");}refresh();
+ };
+ $("native-image-key-forget").onclick=()=>{if(busy||committing)return;try{localStorage.removeItem(STUDIO_KEY);$("native-image-key").value="";$("native-image-free").checked=false;status("Clé Studio oubliée. La clé Storylab reste inchangée.");}catch{status("Impossible d’effacer la clé enregistrée.");}refresh();};
+ root.getStudioImageReference=()=>{if(!result?.blob||(result.owner&&user()?.uid!==result.owner))return null;return {blob:result.blob,label:result.label,description:result.description||""};};
+ $("native-image-flow").onclick=()=>{const item=root.getStudioImageReference();if(item)void root.useStudioImageInFlow?.(item);};
  $("native-image-transport").onchange=()=>{$("native-image-free").checked=false;status(direct()?"Connexion directe sélectionnée.":"Mode serveur choisi manuellement.");refresh();};
  $("native-image-mode").onchange=()=>{const independent=$("native-image-mode").value==="standalone";status(independent?"Image indépendante : écris une description, puis télécharge le résultat.":"La prochaine génération sera liée à la scène sélectionnée.");};
  $("native-image-prepare").onclick=()=>{
@@ -113,10 +125,10 @@
    let data;try{data=JSON.parse(raw);}catch{throw Error("Réponse Agnes non exploitable.");}const item=data?.data?.[0];
    if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié : résultat non conservé.");
    if(item?.b64_json){
-    const blob=await readable(H.decode(item.b64_json));if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié.");present({...target,owner:u?.uid||null,blob});
+    const blob=await readable(H.decode(item.b64_json));if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié.");present({...target,owner:u?.uid||null,description:payload.prompt,blob});
     status("Image prête. Vérifie-la avant de l’associer ou de la télécharger.");
    }else if(item?.url){
-    const url=H.safeURL(item.url);present({...target,owner:u?.uid||null,url});
+    const url=H.safeURL(item.url);present({...target,owner:u?.uid||null,description:payload.prompt,url});
     status("Agnes a fourni un lien. Récupère l’image sans nouvelle génération, ou ouvre-la pour la télécharger.");
    }else throw Error("Aucune image exploitable dans la réponse.");
   }catch(e){status("Génération non finalisée : "+e.message+" L’aperçu précédent reste disponible si présent.");}

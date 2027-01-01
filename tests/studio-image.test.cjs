@@ -38,3 +38,14 @@ test("direct mode without Google sends only the Agnes request and never falls ba
  await elem("native-image-generate").onclick();assert.equal(calls.length,1);assert.equal(elem("native-image-generate").disabled,true);
  await elem("native-image-generate").onclick();assert.equal(calls.length,1);assert.match(elem("native-image-status").textContent,/Agnes en pause/);
 });
+
+test("explicit Agnes key save survives reload, forget does not touch shared Storylab keys",()=>{
+ const vm=require("node:vm"),fs=require("node:fs"),storage=new Map([["storylab_keys",JSON.stringify(["sk-shared"])]]);
+ function boot(){const nodes=new Map();function elem(id){if(!nodes.has(id))nodes.set(id,{id,value:"",checked:false,hidden:false,disabled:false,files:[],removeAttribute(k){delete this[k];}});return nodes.get(id);}
+ elem("native-image-transport").value="direct";const ctx={document:{getElementById:elem},addEventListener(){},setInterval(){},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},editorBusy:()=>false,selectedCard:()=>({id:"s"}),projectId:"p",URL,Blob,atob,Uint8Array,Date,JSON,Number,Math,String,Object,Array,Error,RegExp};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../studio-image.js"),"utf8"),ctx);return elem;}
+ let elem=boot();elem("native-image-key").value="sk-local-example";elem("native-image-key").oninput();elem("native-image-key-save").onclick();
+ assert.equal(storage.get("studio_creatif_agnes_key_v1"),"sk-local-example");assert.equal(elem("native-image-key").value,"");
+ elem=boot();assert.match(elem("native-image-key-status").textContent,/Clé Studio enregistrée/);assert.doesNotMatch(elem("native-image-key-status").textContent,/sk-local-example/);
+ elem("native-image-key-forget").onclick();assert.equal(storage.has("studio_creatif_agnes_key_v1"),false);assert.equal(storage.get("storylab_keys"),JSON.stringify(["sk-shared"]));
+});

@@ -15,6 +15,7 @@ const {duration:clipDuration,maxDuration,imageModel,buildMessages,accept,addMoti
 const $id=id=>document.getElementById(id);
 const dialog=$id("video-ai-dialog"),form=$id("ai-form");
 if(!dialog||!form)return;
+let studioReference=null;
 let target=null,busy=false,completed=false,authClient=null,authSetup=null,protocolReady=false,mediaDownload=false,diagnostics=false,diagnosticBusy=false,quotaExhausted=false,imageBlob=null,imageUrl="",resultUrl="",imageEpoch=0,openEpoch=0,quotaEpoch=0,optimizing=false,promptEpoch=0,availableModels=new Set(["ltx","wan"]),studioMediaSupported=false,voiceProfilesSupported=false;
 const draftStore="video-studio.ai-drafts.v1";
 const drafts=new Map();
@@ -37,6 +38,7 @@ function updateGlobal(){
 window.refreshVideoAIStatus=updateGlobal;
 window.videoAIWorking=()=>busy;
 window.resetVideoAIProject=()=>{
+ studioReference=null;
   if(busy)return;
   ++openEpoch;++imageEpoch;target=null;completed=false;clearImage();resetResult();
   status("Sélectionne une scène du projet.");
@@ -135,7 +137,10 @@ async function chooseImage(){
  const scene=currentScene(),source=$id("ai-image-source").value;
  $id("ai-image-status").textContent="Chargement de l’image…";
  try{
-   if(source==="file"){
+   if(source==="reference"){
+     if(!studioReference||studioReference.projectId!==projectId||studioReference.sceneId!==scene?.id)throw Error("Choisis une référence dans le module Google Flow.");
+     if(epoch===imageEpoch)previewImage(studioReference.blob);
+   }else if(source==="file"){
      const file=$id("ai-image").files[0];
      if(!file)throw Error("Choisis une image dans Photos ou Fichiers.");
      if(!file.size||file.size>30*1024*1024)throw Error("Image vide ou supérieure à 30 Mo.");
@@ -164,6 +169,7 @@ async function encodeImage(blob,details=false){
  }finally{URL.revokeObjectURL(url);}
 }
 function sync(){
+ window.refreshCreativeFlowReference?.();
  const model=$id("ai-model").value,wan=imageModel(model),p=getPending(),connected=!!authClient?.currentUser;
  $id("ai-image-section").hidden=!wan;$id("ai-file-wrap").hidden=$id("ai-image-source").value!=="file";
  for(const id of ["ai-model","ai-image-source","ai-image","ai-prompt","ai-duration","ai-motion","ai-hf-token","ai-free"])$id(id).disabled=busy||!!p;
@@ -364,6 +370,14 @@ async function selectTarget(id,{force=false}={}){
    sync();void refreshQuota();
  }catch(e){if(epoch===openEpoch){status(e.message);sync();}}
 }
+window.prepareStudioWanImage=(blob,destination)=>{
+ const s=currentScene();if(busy||optimizing||getPending()||editorBusy()||window.studioMediaWorking?.())throw Error("Termine le traitement en cours.");
+ if(!s||destination?.projectId!==projectId||destination?.sceneId!==s.id||!(blob instanceof Blob)||!blob.size||blob.size>8*1024*1024)throw Error("Référence ou scène non valide.");
+ studioReference={projectId,sceneId:s.id,blob};++imageEpoch;++promptEpoch;
+ $id("media-tab-ai").click();$id("ai-model").value="wan";$id("ai-image-source").value="reference";$id("ai-image").value="";
+ restoreDraft(s);if(!$id("ai-prompt").value.trim()||/^scène \d+$/i.test($id("ai-prompt").value.trim()))$id("ai-prompt").value="Animer naturellement le sujet et le décor visibles dans l’image.";
+ previewImage(blob);rememberDraft();sync();$id("ai-form").scrollIntoView?.({block:"start"});status("Référence chargée dans Wan. Vérifie le quota et lance la génération manuellement.");
+};
 window.selectVideoAIScene=function(id){if(busy||window.studioMediaWorking?.()){updateGlobal();return;}const pending=getPending();const choice=id||target?.id||pending?.sceneId||selectedCard()?.id;void selectTarget(choice);};
 window.openVideoAI=function(id){if(editorBusy())return;window.goStudioStep?.("ai",{sceneId:id});if(busy)status("Une génération est déjà en cours. Tu peux suivre son résultat ici.");};
 $id("ai-scene-select").onchange=()=>selectTarget($id("ai-scene-select").value);
