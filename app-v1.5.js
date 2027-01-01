@@ -477,14 +477,14 @@ async function importStorylab(){
     if(readHandoffId())history.replaceState(null,"",location.pathname+location.search);
     const missing=p.project.scenes.filter(s=>!p.items.some(([id])=>id===s.id||id===s.id+":clip")&&!s.imageUrl&&!s.clipUrl).length;
     transferNotice("Dossier importé : "+p.project.scenes.length+" plans, "+p.images+" images locales"+(p.remote?", "+p.remote+" images distantes":"")+(missing?", "+missing+" sans média visuel":"")+(p.clips?", "+p.clips+" clips conservés":"")+(p.voices?", "+p.voices+" voix conservées":"")+". "+(!consumed?"Le dossier de transfert n'a pas pu être retiré. ":"")+"Les autres projets restent dans Mes projets.");
-  }catch(e){if(!committed)await removeStagedMedia(staged);transferNotice(committed?"Dossier sauvegardé ; actualise la page pour retrouver les plans.":"Import impossible (moteur 2.2) : "+e.message+" Le brouillon actuel et le dossier Storylab sont conservés.");if(!committed)b.disabled=false;}
+  }catch(e){if(!committed)await removeStagedMedia(staged);transferNotice(committed?"Dossier sauvegardé ; actualise la page pour retrouver les plans.":"Import impossible (moteur 2.3) : "+e.message+" Le brouillon actuel et le dossier Storylab sont conservés.");if(!committed)b.disabled=false;}
   finally{importing=false;controls();}
 }
 async function restorePreviousProject(){
   if(archivedProjects[0]){if(await openSavedProject(archivedProjects[0].id))transferNotice("Brouillon précédent restauré.");}
 }
 function initStorylabImport(){
-  const marker=$('runtime-version');if(marker)marker.textContent='Moteur 2.2 chargé';
+  const marker=$('runtime-version');if(marker)marker.textContent='Moteur 2.3 chargé';
   const b=$("import-storylab");if(!b)return;
   b.addEventListener("click",importStorylab);
   $("restore-storylab-backup").addEventListener("click",restorePreviousProject);

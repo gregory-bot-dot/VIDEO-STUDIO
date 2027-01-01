@@ -41,3 +41,11 @@ test("Un fichier invalide n’est pas présenté comme MP4",async()=>{
 test("Un clip annoncé mais manquant empêche un export incomplet",async()=>{
  const h=harness({scenes:[{id:"a",title:"A",duration:.1,hasClip:true,clipMuted:true}]});h.element("export-mp4").emit("click");await h.settled();assert.equal(h.element("export-file").hidden,true);assert.match(h.element("export-status").textContent,/Média local manquant/);
 });
+test("animation locale optionnelle : zoom et panoramique ne modifient que le cadrage de l’image",()=>{
+ const source=code.slice(code.indexOf("function fitRect"),code.indexOf("function wrap"));
+ const ctx=vm.createContext({});vm.runInContext("const W=720,H=1280;"+source,ctx);
+ const rect=(motion,t)=>Array.from(vm.runInContext("imageMotionRect(720,1280,true,"+JSON.stringify(motion)+","+t+")",ctx));
+ assert.deepEqual(rect("none",1),[0,0,720,1280]);
+ assert.deepEqual(rect("zoom",0),rect("none",0));
+ assert.ok(rect("zoom",1)[2]>720);assert.ok(rect("pan",0)[0]<rect("pan",1)[0]);
+});

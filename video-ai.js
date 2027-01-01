@@ -1,7 +1,7 @@
 // Video Studio owns the scene workflow. AI Hub provides only authenticated generation.
 (()=>{"use strict";
 const API="https://ai-hub-proxy.pasquet-gregory.workers.dev/api/v1/video";
-const HOSTS={ltx:"https://lightricks-ltx-2-5.hf.space",wan:"https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"};
+const HOSTS={ltx:"https://lightricks-ltx-2-5.hf.space",wan:"https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space","wan-preview":"https://r3gm-wan2-2-fp8da-aoti-preview.hf.space"};
 const connectionConfig = {
   apiKey: "AIzaSyBoQx6QYbwOY6flVMEdPx4fp_7hWb40NDg",
   authDomain: "ai-hub-security-5c5a2.firebaseapp.com",
@@ -10,11 +10,20 @@ const connectionConfig = {
   messagingSenderId: "1009066593944",
   appId: "1:1009066593944:web:01df0dd204fe5a2c0acaed"
 };
-const names={ltx:"LTX 2.5",wan:"Wan 2.2"};
+const names={ltx:"LTX 2.5",wan:"Wan 2.2","wan-preview":"Wan 2.2 Preview (bêta)"};
+const {duration:clipDuration,imageModel,buildMessages,accept,addMotion}=window.VideoPrompt;
 const $id=id=>document.getElementById(id);
 const dialog=$id("video-ai-dialog"),form=$id("ai-form");
 if(!dialog||!form)return;
-let target=null,busy=false,completed=false,authClient=null,authSetup=null,protocolReady=false,mediaDownload=false,imageBlob=null,imageUrl="",resultUrl="",imageEpoch=0,openEpoch=0,quotaEpoch=0;
+let target=null,busy=false,completed=false,authClient=null,authSetup=null,protocolReady=false,mediaDownload=false,diagnostics=false,diagnosticBusy=false,quotaExhausted=false,imageBlob=null,imageUrl="",resultUrl="",imageEpoch=0,openEpoch=0,quotaEpoch=0,optimizing=false,promptEpoch=0,previewReady=false;
+const draftStore="video-studio.ai-drafts.v1";
+const drafts=new Map();
+try{const saved=JSON.parse(localStorage.getItem(draftStore)||"[]");if(Array.isArray(saved))for(const [key,value] of saved.slice(-100)){if(typeof key==="string"&&typeof value?.prompt==="string")drafts.set(key,value);}}catch{}
+function saveDrafts(){try{localStorage.setItem(draftStore,JSON.stringify([...drafts].slice(-100)));}catch{}}
+const draftKey=()=>JSON.stringify([projectId,target?.id,$id("ai-model").value]);
+function rememberDraft(){if(target&&target.projectId===projectId){const key=draftKey();drafts.delete(key);drafts.set(key,{prompt:$id("ai-prompt").value,motion:$id("ai-motion").value,duration:$id("ai-duration").value});if(drafts.size>100)drafts.delete(drafts.keys().next().value);saveDrafts();}}
+function restoreDraft(scene){const draft=drafts.get(draftKey());$id("ai-prompt").value=draft?.prompt??String(scene.visual||scene.title||"").slice(0,2000);$id("ai-motion").value=draft?.motion??"auto";$id("ai-duration").value=draft?.duration??String(clipDuration(scene.duration));}
+function durationNote(){const scene=currentScene(),d=Number(scene?.duration),clip=Number($id("ai-duration").value);$id("ai-duration-note").textContent=Number.isFinite(d)&&d>0?"Scène : "+d+" s · clip : "+clip+" s"+(d>5?" (moteur limité à 5 s pour préserver le quota).":"."):"Le clip est limité à 5 s."; }
 const status=message=>{$id("ai-status").textContent=message;updateGlobal();};
 function updateGlobal(){
  const pending=getPending(),banner=$id("ai-global-banner");
@@ -36,6 +45,7 @@ window.resetVideoAIProject=()=>{
 window.discardDeletedVideoJobs=(removed,retained)=>{
   // Never clear a pending request belonging to a remaining project.
   const sceneIds=new Set(removed.scenes.map(s=>s.id)),keep=new Set(retained.flatMap(p=>p.scenes.map(s=>s.id)));
+  for(const key of drafts.keys()){try{if(JSON.parse(key)[0]===removed.id)drafts.delete(key);}catch{}}saveDrafts();
   try{for(let i=localStorage.length-1;i>=0;i--){
     const key=localStorage.key(i);if(!key?.startsWith("video-studio.ai-job.v1."))continue;
     const job=JSON.parse(localStorage.getItem(key)||"null");
@@ -58,6 +68,7 @@ async function initAuth(){
    if(!firebase.apps.length)firebase.initializeApp(connectionConfig);
    authClient=firebase.auth();
    await new Promise(resolve=>{let settled=false;authClient.onAuthStateChanged(user=>{
+     quotaExhausted=false;
      if(!settled){settled=true;resolve();}
      $id("ai-login").hidden=!!user;$id("ai-auth-status").textContent=user?"Compte AI Hub connecté.":"Connecte ton compte AI Hub directement ici.";
      $id("ai-password").value="";
@@ -67,8 +78,9 @@ async function initAuth(){
  return authSetup;
 }
 async function checkProtocol(){
- protocolReady=false;mediaDownload=false;
- try{const r=await fetch(API+"/capabilities",{cache:"no-store"});const data=await r.json();protocolReady=r.ok&&data.protocol===2&&data.paid===false&&data.models?.includes("wan")&&data.models?.includes("ltx");mediaDownload=protocolReady&&data.mediaDownload===true;}catch{}
+ protocolReady=false;mediaDownload=false;diagnostics=false;previewReady=false;
+ try{const r=await fetch(API+"/capabilities",{cache:"no-store"});const data=await r.json();protocolReady=r.ok&&data.protocol===2&&data.paid===false&&data.models?.includes("wan")&&data.models?.includes("ltx");mediaDownload=protocolReady&&data.mediaDownload===true;diagnostics=protocolReady&&data.diagnostics===true;previewReady=protocolReady&&data.models?.includes("wan-preview");}catch{}
+ $id("ai-model").querySelector('option[value="wan-preview"]').disabled=!previewReady;
  if(!protocolReady)throw Error("Le moteur vidéo Cloudflare n’est pas encore à jour ou ne répond pas.");
 }
 async function call(route,body){
@@ -78,13 +90,14 @@ async function call(route,body){
  return r;
 }
 function showQuota(q){
+ quotaExhausted=q.remaining===0;
  $id("ai-quota").textContent=q.remaining===null?"Sans compte Hugging Face : jusqu’à 120 s GPU/jour dans le pool partagé. Restant inconnu.":q.remaining+" / "+q.base+" secondes GPU restantes"+(q.resets_at?" · Renouvellement : "+new Date(q.resets_at).toLocaleString("fr-FR"):"")+".";
 }
 async function refreshQuota(){
  const epoch=++quotaEpoch;
  if(!authClient?.currentUser){$id("ai-quota").textContent="Connecte AI Hub pour actualiser le quota.";return;}
  try{if(!protocolReady)await checkProtocol();const q=await(await call("quota",{token:$id("ai-hf-token").value.trim()})).json();if(epoch===quotaEpoch)showQuota(q);}
- catch(e){if(epoch===quotaEpoch)$id("ai-quota").textContent="Quota non vérifié : "+e.message;}
+ catch(e){if(epoch===quotaEpoch){quotaExhausted=false;$id("ai-quota").textContent="Quota non vérifié : "+e.message;}}
  finally{sync();}
 }
 function clearImage(){
@@ -95,7 +108,7 @@ function previewImage(blob){
  $id("ai-image-status").textContent="Image sélectionnée. "+Math.round(blob.size/1024)+" Ko.";
 }
 async function chooseImage(){
- const epoch=++imageEpoch;clearImage();if($id("ai-model").value!=="wan"){sync();return;}
+ const epoch=++imageEpoch;clearImage();if(!imageModel($id("ai-model").value)){sync();return;}
  const scene=currentScene(),source=$id("ai-image-source").value;
  $id("ai-image-status").textContent="Chargement de l’image…";
  try{
@@ -128,16 +141,44 @@ async function encodeImage(blob){
  }finally{URL.revokeObjectURL(url);}
 }
 function sync(){
- const wan=$id("ai-model").value==="wan",p=getPending(),connected=!!authClient?.currentUser;
+ const model=$id("ai-model").value,wan=imageModel(model),p=getPending(),connected=!!authClient?.currentUser;
  $id("ai-image-section").hidden=!wan;$id("ai-file-wrap").hidden=$id("ai-image-source").value!=="file";
- for(const id of ["ai-model","ai-image-source","ai-image","ai-prompt","ai-duration","ai-hf-token","ai-free"])$id(id).disabled=busy||!!p;
+ for(const id of ["ai-model","ai-image-source","ai-image","ai-prompt","ai-duration","ai-motion","ai-hf-token","ai-free"])$id(id).disabled=busy||!!p;
  $id("ai-hf-token").disabled=busy;$id("ai-free").disabled=busy;
- $id("ai-generate").disabled=busy||!!p||!connected||!protocolReady||(wan&&!imageBlob);
- $id("ai-scene-select").disabled=busy;$id("ai-quota-refresh").disabled=busy;
+ $id("ai-generate").disabled=busy||optimizing||!!p||!connected||!protocolReady||quotaExhausted||(model==="wan-preview"&&!previewReady)||(wan&&!imageBlob);
+ $id("ai-optimize").disabled=busy||optimizing||!!p||!connected||!currentScene();
+ $id("ai-optimize").textContent=optimizing?"Préparation en cours…":"Préparer la description avec l’IA";
+ $id("ai-model-note").textContent=model==="wan-preview"?"Bêta : autre Space public, même quota GPU. Premier clip à valider. Aucun basculement automatique.":"";
+ durationNote();
+ $id("ai-scene-select").disabled=busy;$id("ai-quota-refresh").disabled=busy;$id("ai-diagnostic").disabled=busy||diagnosticBusy||!connected||!protocolReady||!diagnostics;renderLastAttempt();
  $id("ai-resume").textContent=p?.url?"Récupérer le MP4 (sans recalcul)":"Reprendre le suivi (sans recalcul)";$id("ai-resume").hidden=!p||busy;$id("ai-resume").disabled=!connected||!protocolReady||p?.sceneId!==target?.id||p?.sceneTitle!==target?.title||!!(p?.projectId&&p.projectId!==projectId);
  $id("ai-abandon").hidden=!p||busy;
  if(p&&!busy&&(p.sceneId!==target?.id||(p.projectId&&p.projectId!==projectId)))status("Une génération est en attente pour « "+p.sceneTitle+" ». Rouvre le projet et la scène d’origine pour la récupérer.");
  updateGlobal();
+}
+function diagnosticKey(){return "video-studio.ai-attempts.v1."+authClient?.currentUser?.uid;}
+function attempts(){if(!authClient?.currentUser)return [];try{const a=JSON.parse(localStorage.getItem(diagnosticKey())||"[]");return Array.isArray(a)?a:[];}catch{return [];}}
+function recordAttempt(record){
+ if(!authClient?.currentUser)return;
+ try{const entry={projectId,model:record.model,stage:record.stage,outcome:record.outcome,code:record.code||"",providerStatus:Number.isInteger(record.providerStatus)?record.providerStatus:null,at:new Date().toISOString()};
+   localStorage.setItem(diagnosticKey(),JSON.stringify([entry,...attempts()].slice(0,20)));
+ }catch{}renderLastAttempt();
+}
+const reasons={quota:"Quota GPU insuffisant",queue:"File saturée",rate:"Limitation de demandes",compute:"Erreur de calcul",unavailable:"Moteur indisponible",access:"Refus d’accès",input:"Entrée invalide",content:"Contenu refusé",unknown:"Cause non communiquée"};
+const stages={connection:"Connexion",preparation:"Préparation",submit:"Envoi au générateur",result:"Calcul / résultat",download:"Récupération du MP4",done:"Enregistrement"};
+function renderLastAttempt(){
+ const row=attempts().find(a=>a&&a.projectId===projectId&&Object.hasOwn(names,a.model)&&Object.hasOwn(stages,a.stage)&&["Échec","Enregistré"].includes(a.outcome));
+ $id("ai-last-attempt").textContent=row?"Dernier essai · "+names[row.model]+" · "+stages[row.stage]+" · "+row.outcome+(Object.hasOwn(reasons,row.code)?" · "+reasons[row.code]:"")+(row.providerStatus?" (HTTP "+row.providerStatus+")":"")+" · "+new Date(row.at).toLocaleString("fr-FR"):"Aucun essai enregistré par cette version pour ce projet.";
+}
+async function testEngine(){
+ if(diagnosticBusy||busy||!authClient?.currentUser)return;
+ diagnosticBusy=true;sync();const model=$id("ai-model").value;
+ $id("ai-health").textContent=names[model]+" : contrôle de l’interface…";
+ try{await checkProtocol();if(!diagnostics)throw Error("La route de diagnostic attend la mise à jour AI Hub.");
+   const result=await(await call("diagnostic",{model,token:$id("ai-hf-token").value.trim()})).json();
+   $id("ai-health").textContent=names[model]+" · "+window.VideoStatus.interfaceStatus(result);
+ }catch(e){$id("ai-health").textContent="Contrôle impossible : "+e.message;}
+ finally{diagnosticBusy=false;sync();}
 }
 function resetResult(){
  if(resultUrl)URL.revokeObjectURL(resultUrl);resultUrl="";const v=$id("ai-result");v.pause();v.removeAttribute("src");v.hidden=true;
@@ -147,12 +188,33 @@ async function receive(p,secret){
  const r=await call("result",{model:p.model,event_id:p.eventId,token:secret});
  if(!r.body)throw Error("Flux vidéo indisponible.");
  const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="";
- try{while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});if(buffer.length>500000)throw Error("Réponse trop grande.");
- let match;while((match=/\r?\n\r?\n/.exec(buffer))){const block=buffer.slice(0,match.index);buffer=buffer.slice(match.index+match[0].length);const lines=block.split(/\r?\n/);const event=lines.find(x=>x.startsWith("event:"))?.slice(6).trim(),data=lines.filter(x=>x.startsWith("data:")).map(x=>x.slice(5).trim()).join("\n");
- if(event==="error"){if(authClient?.currentUser?.uid===p.owner)putPending(null);throw Error("Génération refusée : quota, file d’attente ou moteur indisponible.");}
- if(event==="complete"){const output=JSON.parse(data),url=allowedMP4(output?.[0]?.url,p.model);if(!url)throw Error("Résultat vidéo non reconnu.");return url;}
- }}
- throw Error("Connexion interrompue. Récupère le résultat précédent sans relancer le calcul.");
+ const processBlock=block=>{
+   const {event,data}=window.VideoStatus.parseBlock(block);
+   if(event==="error"){
+     if(authClient?.currentUser?.uid===p.owner)putPending(null);
+     const failure=window.VideoStatus.classify(data),err=Error(failure.message+" Aucun nouveau calcul lancé.");
+     err.failureCode=failure.code;throw err;
+   }
+   if(event==="complete"){
+     const output=JSON.parse(data),url=allowedMP4((p.model==="wan-preview"?output?.[1]?.url:output?.[0]?.url),p.model);
+     if(!url)throw Error("Résultat reçu, mais aucun lien MP4 reconnu. Le suivi est conservé.");
+     return url;
+   }
+   return null;
+ };
+ try{
+   while(true){
+     const {value,done}=await reader.read();
+     buffer+=done?decoder.decode():decoder.decode(value,{stream:true});
+     if(buffer.length>500000)throw Error("Réponse trop grande.");
+     let match;
+     while((match=/\r?\n\r?\n/.exec(buffer))){
+       const block=buffer.slice(0,match.index);buffer=buffer.slice(match.index+match[0].length);
+       const url=processBlock(block);if(url)return url;
+     }
+     if(done){if(buffer.trim()){const url=processBlock(buffer);if(url)return url;}break;}
+   }
+   throw Error("Connexion interrompue. Récupère le résultat précédent sans relancer le calcul.");
  }finally{await reader.cancel().catch(()=>{});}
 }
 async function downloadAndAttach(p,url,secret){
@@ -181,42 +243,78 @@ async function downloadAndAttach(p,url,secret){
  status("Clip ajouté à la scène et enregistré localement. Durée de la scène et voix conservées.");
 }
 async function generate(resume){
- if(busy||editorBusy()||!authClient?.currentUser)return;
- busy=true;completed=false;sync();const secret=$id("ai-hf-token").value.trim(),owner=authClient.currentUser.uid;
+ if(busy||optimizing||editorBusy()||!authClient?.currentUser)return;
+ busy=true;completed=false;sync();const secret=$id("ai-hf-token").value.trim(),owner=authClient.currentUser.uid;let stage="connection",attemptModel=$id("ai-model").value;
  try{
   await checkProtocol();let p=getPending();
   if(resume){
+    if(p?.model)attemptModel=p.model;
     if(!p||(p.projectId&&p.projectId!==projectId)||p.sceneId!==target?.id||p.sceneTitle!==target?.title||p.owner!==owner)throw Error("Ouvre la scène d’origine.");
     if(p.authenticated!==!!secret)throw Error("Utilise le même mode de connexion Hugging Face.");
   }else{
+    stage="preparation";if(quotaExhausted)throw Error("Quota GPU confirmé à zéro : actualise le quota après renouvellement.");
     if(p)throw Error("Une génération est déjà en attente.");
     const scene=currentScene();if(!scene)throw Error("La scène n’existe plus.");
     if((scene.hasClip||scene.clipUrl)&&!confirm("Remplacer le clip de cette scène après réussite ?"))return;
     if(secret&&!$id("ai-free").checked)throw Error("Confirme ton compte Hugging Face gratuit.");
-    const model=$id("ai-model").value,prompt=$id("ai-prompt").value.trim();if(!prompt)throw Error("Décris la vidéo.");
-    status("Préparation du clip…");const image=model==="wan"?await encodeImage(imageBlob):undefined;
+    const model=$id("ai-model").value,prompt=addMotion($id("ai-prompt").value,$id("ai-motion").value);if(model==="wan-preview"&&!previewReady)throw Error("Le moteur bêta n’est pas encore disponible.");if(!prompt)throw Error("Décris la vidéo.");
+    status("Préparation du clip…");const image=imageModel(model)?await encodeImage(imageBlob):undefined;
     p={owner,projectId,sceneId:scene.id,sceneTitle:scene.title,model,authenticated:!!secret,oldClipKey:scene.clipKey??null,oldClipUrl:scene.clipUrl??null};
     // Save a pending marker BEFORE submission. A lost response must not trigger another GPU job.
-    putPending({...p,uncertain:true});status("Envoi au générateur "+names[model]+"…");
+    putPending({...p,uncertain:true});stage="submit";status("Envoi au générateur "+names[model]+"…");
     let started;
     try{started=await(await call("start",{model,prompt,image,duration:Number($id("ai-duration").value),format:"portrait",token:secret,freeConfirmed:$id("ai-free").checked})).json();}
     catch(error){if([400,401,403,413,429].includes(error.httpStatus)&&authClient.currentUser?.uid===owner)putPending(null);throw error;}
     if(started.model!==model||! /^[a-f0-9]{32}$/i.test(started.event_id||""))throw Error("Identifiant ou moteur non confirmé. Ne relance pas immédiatement.");
     if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");p={...p,eventId:started.event_id};putPending(p);showQuota(started.quota);
   }
-  if(!p.url){if(!p.eventId)throw Error("La demande précédente n’a pas renvoyé d’identifiant. Abandonne le suivi seulement après avoir vérifié le quota.");status(names[p.model]+" : génération en cours. Tu peux changer d’étape en laissant Video Studio ouvert.");p.url=await receive(p,secret);if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");putPending(p);}
-  await downloadAndAttach(p,p.url,secret);
- }catch(e){if(e.providerStatus===403||e.httpStatus===403||e.httpStatus===410||e.httpStatus===404)$id("ai-download").hidden=true;status(e.message+(getPending()?.url?" Le suivi et le clip précédent restent conservés.":""));}
+  stage="result";if(!p.url){if(!p.eventId)throw Error("La demande précédente n’a pas renvoyé d’identifiant. Abandonne le suivi seulement après avoir vérifié le quota.");status(names[p.model]+" : génération en cours. Tu peux changer d’étape en laissant Video Studio ouvert.");p.url=await receive(p,secret);if(authClient?.currentUser?.uid!==owner)throw Error("Session modifiée.");putPending(p);}
+  stage="download";await downloadAndAttach(p,p.url,secret);
+  recordAttempt({model:attemptModel,stage:"done",outcome:"Enregistré"});
+ }catch(e){
+  if(e.providerStatus===403||e.httpStatus===403||e.httpStatus===410||e.httpStatus===404)$id("ai-download").hidden=true;
+  const provider=Number.isInteger(e.providerStatus)?e.providerStatus:null;
+  if(authClient?.currentUser?.uid===owner)recordAttempt({model:attemptModel,stage,outcome:"Échec",code:e.failureCode,providerStatus:provider});
+  status((names[attemptModel]||"Moteur")+" · "+stages[stage]+" : "+e.message+(provider?" (HTTP fournisseur "+provider+")":"")+(getPending()?.url?" Le suivi et le clip précédent restent conservés.":" Le clip précédent reste intact."));
+ }
  finally{busy=false;sync();void refreshQuota();}
 }
+async function optimizePrompt(){
+ const scene=currentScene(),user=authClient?.currentUser;
+ if(!scene||!user||busy||optimizing||getPending())return;
+ const key=draftKey(),epoch=++promptEpoch,initial=$id("ai-prompt").value,model=$id("ai-model").value;
+ const unchanged=()=>epoch===promptEpoch&&target?.projectId===projectId&&key===draftKey()&&authClient?.currentUser?.uid===user.uid&&$id("ai-prompt").value===initial;
+ optimizing=true;sync();$id("ai-prompt-status").textContent="Préparation de la description en français…";
+ try{
+   const messages=buildMessages({topic:projectSnapshot().topic,scene,prompt:initial,seconds:$id("ai-duration").value,movement:$id("ai-motion").value,model});
+   // This explicit provider can only run when AI Hub's Free confirmation flag is set.
+   // No automatic fallback or GPU generation; never transmit the image.
+   const response=await fetch(API.replace(/\/api\/v1\/video$/,"/"),{
+     method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},
+     body:JSON.stringify({provider:"cloudflare",model:"@cf/meta/llama-3.3-70b-instruct-fp8-fast",mode:"auto",stream:false,systemPrompt:messages[0].content,messages:[messages[1]]}),
+     signal:AbortSignal.timeout?.(25000)
+   });
+   if(!response.ok)throw Error("Le fournisseur texte gratuit est momentanément indisponible.");
+   const data=await response.json();
+   if(response.headers.get("X-AI-HUB-Provider")!=="cloudflare"||response.headers.get("X-AI-HUB-Fallback")!=="false")throw Error("Fournisseur gratuit non confirmé.");
+   const suggestion=accept(data?.choices?.[0]?.message?.content);
+   if(unchanged()){$id("ai-prompt").value=suggestion;rememberDraft();$id("ai-prompt-status").textContent="Description proposée par l’IA gratuite. Relis-la ou modifie-la avant de générer.";}
+ }catch(e){if(unchanged())$id("ai-prompt-status").textContent="Description précédente conservée. "+(e.name==="TimeoutError"?"Délai dépassé.":e.message)+" Tu peux continuer manuellement.";}
+ finally{optimizing=false;sync();}
+}
+$id("ai-optimize").onclick=()=>void optimizePrompt();
+$id("ai-prompt").oninput=()=>{++promptEpoch;rememberDraft();$id("ai-prompt-status").textContent="Description modifiable. Aucun calcul vidéo lancé.";};
+$id("ai-motion").onchange=()=>{++promptEpoch;rememberDraft();$id("ai-prompt-status").textContent="Mouvement sélectionné. Prépare la description si nécessaire.";};
+$id("ai-duration").onchange=()=>{++promptEpoch;rememberDraft();durationNote();};
 form.addEventListener("submit",e=>{e.preventDefault();void generate(false);});
 $id("ai-resume").onclick=()=>generate(true);
 $id("ai-abandon").onclick=()=>{if(confirm("Abandonner le suivi local ? Cela n’annule pas une génération déjà lancée.")){putPending(null);status("Suivi abandonné.");sync();}};
-$id("ai-model").onchange=()=>{sync();void chooseImage();};
+$id("ai-model").onchange=()=>{++promptEpoch;const saved=drafts.get(draftKey());if(saved&&currentScene())restoreDraft(currentScene());else rememberDraft();$id("ai-prompt-status").textContent="Description modifiable. Aucun calcul vidéo lancé.";sync();void chooseImage();};
 $id("ai-image-source").onchange=()=>chooseImage();
 $id("ai-image").onchange=()=>chooseImage();
-$id("ai-hf-token").oninput=()=>{quotaEpoch++;$id("ai-quota").textContent="Actualise le quota après avoir saisi le jeton.";};
+$id("ai-hf-token").oninput=()=>{quotaEpoch++;quotaExhausted=false;sync();$id("ai-quota").textContent="Actualise le quota après avoir saisi le jeton.";};
 $id("ai-quota-refresh").onclick=refreshQuota;
+$id("ai-diagnostic").onclick=testEngine;
 $id("ai-login").addEventListener("submit",async e=>{e.preventDefault();try{await initAuth();await authClient.signInWithEmailAndPassword($id("ai-email").value.trim(),$id("ai-password").value);}catch{$id("ai-auth-status").textContent="Connexion impossible. Vérifie ton adresse et ton mot de passe AI Hub.";}finally{$id("ai-password").value="";}});
 function refreshScenes(){
  const select=$id("ai-scene-select"),old=select.value;
@@ -228,12 +326,11 @@ async function selectTarget(id,{force=false}={}){
  if(busy){if(target)$id("ai-scene-select").value=target.id;sync();return;}
  const scene=scenes.find(s=>s.id===id)||selectedCard();if(!scene)return;
  $id("ai-scene-select").value=scene.id;
- if(target?.id===scene.id&&target.title===scene.title&&!force){sync();if(!authClient||!protocolReady){try{await initAuth();await checkProtocol();void refreshQuota();}catch(e){status(e.message);}}return;}
- target={id:scene.id,title:scene.title};
+ if(target?.projectId===projectId&&target?.id===scene.id&&target.title===scene.title&&!force){sync();if(!authClient||!protocolReady){try{await initAuth();await checkProtocol();void refreshQuota();}catch(e){status(e.message);}}return;}
+ target={id:scene.id,title:scene.title,projectId};++promptEpoch;
  const epoch=++openEpoch;completed=false;resetResult();clearImage();$id("ai-scene-title").textContent=scene.title;
- $id("ai-prompt").value=String(scene.visual||scene.title||"").slice(0,2000);$id("ai-duration").value=String(Math.max(1,Math.min(5,Math.round(Number(scene.duration)||5))));
- $id("ai-model").value=scene.imageUrl||scene.imageKey?"wan":"ltx";$id("ai-image-source").value="scene";$id("ai-image").value="";status("Prêt.");sync();
- try{if($id("ai-model").value==="ltx"&&await readSceneMedia(scene,"image"))$id("ai-model").value="wan";}catch{}
+ $id("ai-model").value=scene.imageUrl||scene.imageKey?"wan":"ltx";restoreDraft(scene);$id("ai-prompt-status").textContent="Une description modifiable, sans lancer de vidéo. Le texte de la scène est transmis à AI Hub.";$id("ai-image-source").value="scene";$id("ai-image").value="";status("Prêt.");sync();
+ try{if($id("ai-model").value==="ltx"&&await readSceneMedia(scene,"image")&&epoch===openEpoch&&$id("ai-model").value==="ltx"&&!drafts.has(draftKey())){$id("ai-model").value="wan";restoreDraft(scene);}}catch{}
  if(epoch!==openEpoch)return;sync();void chooseImage();
  try{
    await initAuth();if(!protocolReady)await checkProtocol();
