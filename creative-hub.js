@@ -36,7 +36,7 @@
   ideaBusy=true;$("creative-connect").hidden=true;$("creative-ai").disabled=$("creative-local").disabled=true;
   ideaStatus("Recherche de cinq idées variées…");
   try{const raw=await root.videoStudioPlanRequest(H.ideaMessages("mixed",recentIdeas));const rows=H.parseIdeas(raw,5);renderIdeas(rows);recentIdeas.push(...rows.map(x=>x.title));ideaStatus("Choisis une idée pour commencer.");}
-  catch(e){$("creative-connect").hidden=!/connecte/i.test(e.message);renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");console.warn("Studio ideas:",e.message);ideaStatus("ANGUS n’a pas pu générer de nouvelles idées. Voici cinq idées de secours. Tu peux réessayer.");}
+  catch(e){$("creative-connect").hidden=!/connecte/i.test(e.message);renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");root.studioAngusText?.reportOutputError?.();ideaStatus("ANGUS n’a pas pu générer de nouvelles idées. Voici cinq idées de secours. Tu peux réessayer.");}
   finally{ideaBusy=false;$("creative-ai").disabled=$("creative-local").disabled=false;$("creative-ai").textContent="Générer d’autres propositions";}
  };
  $("creative-connect").onclick=()=>root.studioAngusText?.openConnection();

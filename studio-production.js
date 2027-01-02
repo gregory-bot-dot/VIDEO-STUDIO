@@ -95,7 +95,7 @@
   try{const suggested=P.parseStoryboard(await window.videoStudioPlanRequest(P.storyboardMessages([projectSnapshot().title,topic()].filter(Boolean).join(" — "),target,projectSnapshot().reference?.mode,count)),target,count);
    if(key!==snapshotKey())throw Error("Le sujet ou les scènes ont changé. Aucun projet modifié.");
    proposal={key,scenes:suggested};setStatus(suggested.length+" plans prêts. Relis l’histoire, puis valide-la pour créer tes images ou vidéos.");
-  }catch(e){console.warn("Studio storyboard:",e.message);setStatus(/plan|storyboard|scène/i.test(e.message)&&!/^ANGUS/.test(e.message)?e.message+" Réessaie.":"ANGUS n’a pas pu développer l’histoire. Réessaie, ton projet est conservé.");$("production-connect").hidden=!/connecte/i.test(e.message);}
+  }catch(e){window.studioAngusText?.reportOutputError?.();setStatus(/plan|storyboard|scène/i.test(e.message)&&!/^ANGUS/.test(e.message)?e.message+" Réessaie.":"ANGUS n’a pas pu développer l’histoire. Réessaie, ton projet est conservé.");$("production-connect").hidden=!/connecte/i.test(e.message);}
   finally{work(false);}
  };
  $("production-apply").onclick=async()=>{

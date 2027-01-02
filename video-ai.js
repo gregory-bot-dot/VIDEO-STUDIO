@@ -102,7 +102,7 @@ window.videoStudioMediaRequest=async(route,body)=>{
  const r=await fetch(API.replace(/\/video$/,"/studio")+"/"+route,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},body:JSON.stringify(body)});
  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(d.error||"HTTP "+r.status);error.httpStatus=r.status;error.code=d.code;throw error;}return r;
 };
-// Text creation goes through ANGUS and its verified zero-price AI Hub route.
+// Text creation goes through the same ANGUS Flash conversation route as Storylab.
 window.videoStudioPlanRequest=async messages=>{
  if(!window.studioAngusText)throw Error("Connexion ANGUS non chargée. Actualise Studio.");
  return window.studioAngusText.complete(messages);
