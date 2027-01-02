@@ -97,7 +97,22 @@
  $("creative-scenario-continue").onclick=()=>{if(!blocked()&&projectSnapshot().scenario&&root.StudioProduction.canPropose(projectSnapshot()))startStoryboard();};
  $("project-topic").addEventListener("input",refreshScenarios);refreshScenarios();
  root.openStudioPlanImage=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("image");$("native-image-panel").open=true;$("native-image-count").value="1";$("native-image-count").onchange?.();$("native-image-prepare").click();};
- root.openStudioPlanVideo=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-shots").value="auto";$("creative-flow-seconds").value="8";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};
+ root.openStudioPlanVideo=async id=>{
+  if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("video");
+  $("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-shots").value="auto";$("creative-flow-seconds").value="8";$("creative-flow-mode").onchange();
+  const scene=currentScene(),owner=projectId;if(scene?.id!==id)return;
+  // A contextual image already attached to this scene takes precedence over a generic reference.
+  let blob=null;try{blob=await readSceneMedia(scene,"image");}catch{}
+  if(projectId!==owner||currentScene()?.id!==id||blocked())return;
+  if(blob){
+   $("creative-flow-mode").value="image";updateReference();
+   const ready=await setReference({blob,label:"Image de départ : "+scene.title,description:scene.visual||""});
+   if(!ready||!refMatches()||projectId!==owner||currentScene()?.id!==id)return;
+  }else if(refMatches()){
+   $("creative-flow-mode").value="image";updateReference();
+  }
+  $("creative-flow-prepare").click();
+ };
  function currentScene(){return root.videoStudioMediaScene?.()||selectedCard();}
  function matched(){return H.matchTarget(flowTarget,projectId,currentScene()?.id);}
  const refMatches=()=>H.matchTarget(reference?.target,projectId,currentScene()?.id);
@@ -142,8 +157,8 @@
    if(epoch!==refEpoch||!H.matchTarget(target,projectId,currentScene()?.id))throw Error("La scène a changé.");
    invalidate();$("creative-flow-prompt").value="";presentReference(record);
    refStatus(record.label+(persisted?" · image conservée sur cet appareil.":" · image disponible dans cette page uniquement."));
-   flowStatus("Image choisie. Prépare le prompt puis télécharge l’image pour l’importer dans Flow.");
-  }catch(e){refStatus("Image non sélectionnée : "+e.message);}
+   flowStatus("Image choisie. Prépare le prompt puis télécharge l’image pour l’importer dans Flow.");return true;
+  }catch(e){refStatus("Image non sélectionnée : "+e.message);return false;}
   finally{refBusy=false;updateReference();}
  }
  async function restoreReference(){
@@ -172,7 +187,7 @@
  root.useStudioImageInFlow=async item=>{
   if(refBusy||flowBusy||blocked())return;
   root.showStudioGeneration?.("video");$("creative-flow-mode").value="image";$("creative-flow-panel").open=true;updateReference();
-  await setReference(item);$("creative-flow-panel").scrollIntoView?.({block:"start"});
+  const ready=await setReference(item);$("creative-flow-panel").scrollIntoView?.({block:"start"});if(ready&&refMatches()&&$("creative-flow-shots").value==="auto")await $("creative-flow-prepare").onclick?.();
  };
  $("creative-flow-wan").onclick=()=>{if(!refMatches()||!reference?.blob)return refStatus("Choisis d’abord une image pour cette scène.");try{root.prepareStudioWanImage(reference.blob,reference.target);flowStatus("Image transmise à Wan. Vérifie le prompt, la connexion et le quota gratuit avant de générer.");}catch(e){flowStatus(e.message);}};
  $("ai-scene-select").addEventListener("change",()=>{updateReference();});
@@ -209,8 +224,10 @@
     decision={count:1,reason:"Plan unique"};
    }else{
     if(seconds!=="8")throw Error("Le découpage multi-plans nécessite un clip de 8 secondes.");
-    prepareControls(true);flowStatus("ANGUS prépare le découpage du clip selon ton scénario…");
-    const result=H.parseFlowShots(await root.videoStudioPlanRequest(H.flowShotMessages(s,p,mode,setting,reference?.description)),setting);
+    let result=setting==="auto"?root.StudioProduction?.currentFlowPlan(s):null;
+    if(!result){prepareControls(true);flowStatus("ANGUS prépare le découpage du clip selon ton scénario…");
+     result=H.parseFlowShots(await root.videoStudioPlanRequest(H.flowShotMessages(s,p,mode,setting,reference?.description)),setting);
+    }
     if(epoch!==flowEpoch||anchor!==flowSnapshot())throw Error("La scène ou les réglages ont changé. Prépare le nouveau clip.");
     prompt=H.timedFlowPrompt(s,p,mode,result.shots,reference?.description);
     decision={count:result.shots.length,reason:(setting==="auto"?"ANGUS : ":"")+result.reason};

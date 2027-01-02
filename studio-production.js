@@ -15,10 +15,17 @@
  function statusFor(s){const p=P.currentPlan(s,topic()),accepted=P.planApproved(s,topic()),reviewed=P.reviewed(s,topic(),projectCaptions,projectSnapshot().format);return {p,accepted,reviewed,label:reviewed?"Scène validée":accepted?"Plan validé · médias à vérifier":p?"Plan proposé":"À préparer"};}
  const node=(type,cls,value)=>{const d=document.createElement(type);if(cls)d.className=cls;if(value!==undefined)d.textContent=value;return d;};
  function button(label,fn,primary=false,disabled=false){const b=node("button","button "+(primary?"button-primary":"button-secondary"),label);b.type="button";b.disabled=!!disabled;b.onclick=fn;return b;}
+ function flowDetails(s){
+  const plan=P.currentFlowPlan(s);if(!plan)return null;
+  const d=node("details","scene-visual-details"),summary=node("summary","",plan.shots.length+" plan"+(plan.shots.length>1?"s":"")+" dans le clip · "+plan.reason);
+  d.append(summary);const step=8/plan.shots.length;
+  plan.shots.forEach((shot,i)=>d.append(node("p","helper",i*step+"–"+(i+1)*step+" s · "+shot.visual+" · "+shot.camera+" · "+shot.movement)));
+  return d;
+ }
  function renderProposal(){
   const visible=!!proposal&&proposal.key===snapshotKey()&&P.canPropose(projectSnapshot());$("production-proposal").hidden=!visible;
   if(!visible){if(proposal)proposal=null;return;}
-  $("production-proposal-list").replaceChildren(...proposal.scenes.map((s,i)=>{const e=node("div","production-item");e.append(node("strong","",String(i+1)+". "+s.title+" · "+s.duration+" s"),node("p","helper",s.narration),node("p","helper",s.visual),node("p","helper",[s.camera,s.movement].filter(Boolean).join(" · ")));return e;}));
+  $("production-proposal-list").replaceChildren(...proposal.scenes.map((s,i)=>{const e=node("div","production-item");e.append(node("strong","",String(i+1)+". "+s.title+" · "+s.duration+" s"),node("p","helper",s.narration),node("p","helper",s.visual),node("p","helper",[s.camera,s.movement].filter(Boolean).join(" · ")));const cuts=flowDetails(s);if(cuts)e.append(cuts);return e;}));
   $("production-apply").disabled=blocked();$("production-discard").disabled=working;
  }
  function render(force=false){
@@ -28,7 +35,7 @@
   const key=JSON.stringify([projectId,topic(),p.scenario||null,statuses,scenes.map(s=>[s.id,s.title,s.duration,s.visual,s.hasImage,s.imageKey,s.imageUrl,s.hasClip,s.clipKey,s.clipUrl,s.hasVoice,s.voiceKey]),projectCaptions,projectSnapshot().format,index,aiIndex,isBlank,working,disabled,window.studioActiveStep,!!proposal]);
   if(!force&&renderKey===key)return;renderKey=key;
   $("production-scenario-title").hidden=!p.scenario;$("production-scenario-title").textContent=p.scenario?p.scenario.approach+" · "+p.scenario.title:"";
-  $("production-create").hidden=!empty;$("production-count").disabled=disabled;$("production-duration").disabled=disabled;$("production-story").disabled=disabled||!isBlank;
+  $("production-duration-summary").textContent=String(P.planCount($("production-count").value,30)*8)+" secondes maximum · 8 s par scène";$("production-create").hidden=!empty;$("production-count").disabled=disabled;$("production-duration").disabled=disabled;$("production-story").disabled=disabled||!isBlank;
   $("production-plan-controls").hidden=empty;$("production-validation").hidden=empty;
   $("production-prepare").disabled=disabled||!scenes.length;$("production-refine").disabled=disabled||!scenes.length||scenes.length>12;
   $("production-progress").max=Math.max(1,scenes.length);$("production-progress").value=count;
@@ -92,10 +99,11 @@
  $("production-duration").onchange=()=>{proposal=null;render(true);};
  $("production-story").onclick=async()=>{
   if(blocked()||!P.canPropose(projectSnapshot()))return;
-  const key=snapshotKey(),target=P.durationChoice($("production-duration").value),count=$("production-count").value;work(true);setStatus("ANGUS développe l’histoire en "+P.planCount(count,target)+" plans…");$("production-connect").hidden=true;
-  try{const suggested=P.parseStoryboard(await window.videoStudioPlanRequest(P.storyboardMessages([projectSnapshot().title,topic()].filter(Boolean).join(" — "),target,projectSnapshot().reference?.mode,count,projectSnapshot().scenario)),target,count);
+  const key=snapshotKey(),target=P.durationChoice($("production-duration").value),count=$("production-count").value,clipMode=Number.isInteger(Number(count))&&Number(count)>=1&&Number(count)<=10;work(true);setStatus("ANGUS développe l’histoire en "+P.planCount(count,target)+" plans…");$("production-connect").hidden=true;
+  try{const p=projectSnapshot(),subject=[p.title,topic()].filter(Boolean).join(" — ");
+   const suggested=clipMode?P.parseClipStoryboard(await window.videoStudioPlanRequest(P.clipStoryboardMessages(subject,count,p.reference?.mode,p.scenario)),count):P.parseStoryboard(await window.videoStudioPlanRequest(P.storyboardMessages([projectSnapshot().title,topic()].filter(Boolean).join(" — "),target,projectSnapshot().reference?.mode,count,projectSnapshot().scenario)),target,count);
    if(key!==snapshotKey())throw Error("Le sujet ou les scènes ont changé. Aucun projet modifié.");
-   proposal={key,scenes:suggested};setStatus(suggested.length+" plans prêts. Relis l’histoire, puis valide-la pour créer tes images ou vidéos.");
+   proposal={key,scenes:suggested};setStatus(suggested.length+" scènes prêtes"+(clipMode?" · "+(suggested.length*8)+" secondes · découpage par ANGUS":"")+". Relis l’histoire, puis valide-la.");
   }catch(e){window.studioAngusText?.reportOutputError?.();setStatus(/plan|storyboard|scène/i.test(e.message)&&!/^ANGUS/.test(e.message)?e.message+" Réessaie.":"ANGUS n’a pas pu développer l’histoire. Réessaie, ton projet est conservé.");$("production-connect").hidden=!/connecte/i.test(e.message);}
   finally{work(false);}
  };

@@ -105,11 +105,11 @@
  $("native-image-flow").onclick=()=>{const item=root.getStudioImageReference();if(item)void root.useStudioImageInFlow?.(item);};
  $("native-image-transport").onchange=()=>{$("native-image-free").checked=false;status(direct()?"Connexion directe sélectionnée.":"Mode serveur choisi manuellement.");refresh();};
  $("native-image-mode").onchange=()=>{const independent=$("native-image-mode").value==="standalone";status(independent?"Image indépendante : écris une description, puis télécharge le résultat.":"La prochaine génération sera liée à la scène sélectionnée.");};
- root.updateNativePlanPrompt=s=>{if(busy||committing)return;try{$("native-image-prompt").value=H.scenePrompt(s,projectSnapshot());$("native-image-ratio").value=H.ratio(projectSnapshot().format);$("native-image-mode").value="scene";}catch{$("native-image-prompt").value="";}};
+ root.updateNativePlanPrompt=s=>{if(busy||committing)return;try{$("native-image-prompt").value=H.scenePrompt(s,projectSnapshot(),root.StudioProduction?.currentFlowPlan(s)?.shots[0]);$("native-image-ratio").value=H.ratio(projectSnapshot().format);$("native-image-mode").value="scene";}catch{$("native-image-prompt").value="";}};
  $("native-image-prepare").onclick=()=>{
   if(busy||committing)return;
   const s=selected(),p=projectSnapshot();if(!s)return status("Sélectionne d'abord une scène.");
-  try{$("native-image-prompt").value=H.scenePrompt(s,p);$("native-image-ratio").value=H.ratio(p.format);$("native-image-mode").value="scene";status("Description prête. Modifie-la si nécessaire.");}
+  try{$("native-image-prompt").value=H.scenePrompt(s,p,root.StudioProduction?.currentFlowPlan(s)?.shots[0]);$("native-image-ratio").value=H.ratio(p.format);$("native-image-mode").value="scene";status("Description prête. Modifie-la si nécessaire.");}
   catch(e){status(e.message);}
  };
  $("native-image-generate").onclick=async()=>{
@@ -203,7 +203,7 @@
  const clean=(v,n)=>typeof v==="string"?v.replace(/\s+/g," ").trim().slice(0,n):"";
  function imageCount(v){const n=Number(v);return Number.isInteger(n)&&n>=1&&n<=10?n:1;}
  function ratio(v){return RATIOS.includes(v)?v:"9:16";}
- function scenePrompt(s,p){const visual=clean(s?.visual,950)||clean(s?.title,180);if(!visual||/^scène \d+$/i.test(visual))throw Error("Ajoute une description à la scène ou saisis un prompt libre.");return ["Sujet : "+visual,clean(p?.topic,220)?"Contexte : "+clean(p.topic,220):"",clean(s?.camera,150)?"Cadrage : "+clean(s.camera,150):""].filter(Boolean).join(". ").slice(0,1600);}
+ function scenePrompt(s,p,firstShot){const visual=clean(s?.visual,950)||clean(s?.title,180);if(!visual||/^scène \d+$/i.test(visual))throw Error("Ajoute une description à la scène ou saisis un prompt libre.");return [firstShot?.visual?"Image unique, première image du clip : "+clean(firstShot.visual,235)+". Cadrage : "+clean(firstShot.camera,75):"Sujet : "+visual,firstShot?.visual?"Contexte de la scène : "+visual:"",clean(p?.topic,220)?"Contexte : "+clean(p.topic,220):"",!firstShot?.visual&&clean(s?.camera,150)?"Cadrage : "+clean(s.camera,150):""].filter(Boolean).join(". ").slice(0,1600);}
  const referenceDirections={style:"Reproduire uniquement la direction artistique de l’image de référence (technique, couleurs, textures et lumière), pas son sujet ni sa composition.",object:"Si l’objet de référence intervient dans le plan, conserver précisément sa forme, ses proportions, ses couleurs et ses détails distinctifs. Modifier seulement le contexte et le cadrage.",character:"Si la personne ou l’animal de référence apparaît dans le plan, conserver son apparence reconnaissable, ses traits, ses proportions et ses marques distinctives. Adapter la pose, l’expression, le décor et l’éclairage au scénario."};
  function payload(prompt,style,format,reference){const text=clean(prompt,1600);if(!text||!Object.hasOwn(STYLES,style)||!RATIOS.includes(format))throw Error("Description ou paramètres invalides.");
   if(reference&&(!Object.hasOwn(referenceDirections,reference.mode)||typeof reference.data!=="string"||!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(reference.data)||reference.data.length>MAX_ENCODED+100))throw Error("Photo de référence invalide.");

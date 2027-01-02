@@ -61,6 +61,29 @@
   }
   let used=0;return parts.map((p,i)=>{const duration=i===count-1?Math.round((d-used)*10)/10:Math.round(d/count*10)/10;used+=duration;return {...p,duration};});
  }
+ const flowBasis=s=>fingerprint([s.title,s.narration,s.visual,s.camera,s.movement,s.duration]);
+ function normalizeFlowPlan(value){
+  if(!value||!Array.isArray(value.shots)||![1,2,4].includes(value.shots.length)||typeof value.reason!=="string"||!value.reason.trim())return null;
+  const shots=value.shots.map(x=>({visual:clean(typeof x?.visual==="string"?x.visual:"",235),camera:clean(typeof x?.camera==="string"?x.camera:"",75),movement:clean(typeof x?.movement==="string"?x.movement:"",75)}));
+  if(shots.some(x=>!x.visual||!x.camera||!x.movement)||new Set(shots.map(x=>[x.visual,x.camera,x.movement].join("|").toLowerCase())).size!==shots.length)return null;
+  return {reason:clean(value.reason,180),shots};
+ }
+ function currentFlowPlan(s){const plan=s?.flowPlan;return s&&plan&&plan.basis===flowBasis(s)?normalizeFlowPlan(plan):null;}
+ function clipStoryboardMessages(topic,count,referenceMode,scenario){
+  if(!Number.isInteger(Number(count))||Number(count)<1||Number(count)>10)throw Error("Choisis de 1 à 10 scènes.");
+  const n=Number(count),messages=storyboardMessages(topic,30,referenceMode,n,scenario);
+  messages[0].content="STORYBOARD VIDÉO COURTE — exactement "+n+" scènes de 8 secondes chacune, soit "+(n*8)+" secondes. Une scène est UN clip Flow et UNE image contextuelle de début ; elle peut contenir 1, 2 ou 4 plans internes, pas plusieurs images à générer. Pour chaque scène, choisis le découpage selon le scénario : 1 plan continu de 8 s, 2 plans de 4 s, ou 4 plans de 2 s. Les plans internes appartiennent à cette scène uniquement, continuité du même sujet et du décor. Le champ visual décrit précisément UNE image de départ (premier plan) : personnage/objet, action initiale, décor, lumière, composition. Chaque plan interne indique action, cadrage et mouvement propres. Le champ narration contient environ 12 à 18 mots pour 8 s. Respecte le scénario choisi, ses personnages et son style ; ne décris jamais une photo non reçue, conserve la référence demandée, ne fabrique pas de faits ni sources. Pour rester compact, limite les titres à 60 caractères, descriptions visuelles à 200 caractères, chaque visual de plan interne à 100 caractères, camera et movement à 45 caractères, reason à 60 caractères. Toutes les scènes sont distinctes et forment une histoire complète. Aucun média, lien, musique ni markdown. JSON strict : {\"scenes\":[{\"title\":\"titre\",\"narration\":\"narration\",\"visual\":\"image de départ\",\"camera\":\"cadrage initial\",\"movement\":\"action\",\"flow\":{\"reason\":\"raison du choix\",\"shots\":[{\"visual\":\"action du plan\",\"camera\":\"cadrage\",\"movement\":\"mouvement\"}]}}]}.";
+  const data=JSON.parse(messages[1].content);data.duree_secondes=n*8;data.duree_max_scene=8;data.nombre_scenes=n;messages[1].content=JSON.stringify(data);return messages;
+ }
+ function parseClipStoryboard(raw,count){
+  const n=Number(count);if(!Number.isInteger(n)||n<1||n>10)throw Error("Nombre de scènes invalide.");
+  const parsed=json(raw),parts=parseStoryboard(raw,30,n);
+  return parts.map((p,i)=>{
+   const flow=normalizeFlowPlan(parsed.scenes[i].flow);
+   if(!flow)throw Error("Le découpage interne d’une scène est incomplet. Réessaie.");
+   const scene={...p,duration:8};return {...scene,flowPlan:{...flow,basis:flowBasis(scene)}};
+  });
+ }
  function batchMessages(scenes,topic){
   if(!scenes.length||scenes.length>12)throw Error("L’IA prépare jusqu’à 12 scènes à la fois.");
   return [{role:"system",content:"Propose pour CHAQUE scène une source stock (plans réels), ai (événement fictif/spécifique), image (illustration disponible), et 3 à 5 mots-clés concrets en anglais pour les banques vidéo. Si clip existant, utilise keep. JSON strict {plans:[{index,source,query}]}, avec un index par scène, aucun markdown, aucune donnée privée ni URL."},{role:"user",content:JSON.stringify({topic:clean(topic,300),scenes:scenes.map((s,i)=>({index:i,title:clean(s.title,100),visual:clean(s.visual,260),narration:clean(s.narration,220),image:A.hasImage(s),clip:A.hasClip(s)}))})}];
@@ -73,6 +96,6 @@
   if(!Number.isFinite(clipSeconds)||clipSeconds<=0||!Number.isFinite(sceneSeconds)||sceneSeconds-clipSeconds<.15||elapsedSeconds<clipSeconds)return null;
   return Math.max(0,Math.min(1,(elapsedSeconds-clipSeconds)/(sceneSeconds-clipSeconds)));
  }
- return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,planCount,storyboardMessages,parseStoryboard,batchMessages,parseBatch,tailProgress};
+ return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,planCount,storyboardMessages,parseStoryboard,clipStoryboardMessages,parseClipStoryboard,currentFlowPlan,batchMessages,parseBatch,tailProgress};
 });
 
