@@ -29,11 +29,11 @@ function ui(){
  function node(){return {children:[],value:"",textContent:"",hidden:true,disabled:false,append(...n){this.children.push(...n)},replaceChildren(...n){this.children=n},addEventListener(){},setAttribute(){},removeAttribute(){}};}
  function el(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}
  el("project-topic").value=idea;el("creative-plan-count").value="6";el("production-story").disabled=false;
- const blank={id:"s1",title:"Scène 1",duration:6,narration:""};let scene=[blank],selected=null,requests=0,plans=0,navigation=[];
- const ctx={document:{getElementById:el,createElement:node},projectId:"project-1",scenes:scene,StudioProduction:P,editorBusy:()=>!!ctx.studioScenarioWorking?.(),controls(){},localStorage:{getItem:()=>null},addEventListener(){},selectedCard:()=>blank,projectSnapshot:()=>({id:ctx.projectId,topic:el("project-topic").value,title:"Chien",scenes:scene,scenario:selected}),videoStudioPlanRequest:async messages=>{requests++;return JSON.stringify(rows);},saveStudioScenario:scenario=>{selected=scenario;ctx.refreshStudioScenarios();},goStudioStep:step=>navigation.push(step)};
+ const blank={id:"s1",title:"Scène 1",duration:6,narration:""};let scene=[blank],selected=null,requests=0,plans=0,navigation=[],count=6,archived=[],lastRequest=null;
+ const ctx={document:{getElementById:el,createElement:node},projectId:"project-1",scenes:scene,StudioProduction:P,editorBusy:()=>!!ctx.studioScenarioWorking?.(),controls(){},localStorage:{getItem:()=>null},addEventListener(){},selectedCard:()=>blank,projectSnapshot:()=>({id:ctx.projectId,topic:el("project-topic").value,title:"Chien",scenes:scene,scenario:selected,planCount:count}),videoStudioPlanRequest:async messages=>{requests++;lastRequest=JSON.parse(messages[1].content);return JSON.stringify(rows);},saveStudioStoryInput:async(value,n)=>{if(!P.blankScene(scene[0])||scene.length!==1){archived.push({topic:el("project-topic").value,scenes:scene});ctx.projectId="new-project";scene=[{...blank,id:"new-scene"}];selected=null;}if(el("project-topic").value!==value)selected=null;el("project-topic").value=value;count=Number(n);ctx.refreshStudioScenarios();},saveStudioPlanCount:n=>{count=Number(n);ctx.refreshStudioScenarios();return true;},saveStudioScenario:scenario=>{selected=scenario;ctx.refreshStudioScenarios();},goStudioStep:step=>navigation.push(step)};
  el("production-story").click=()=>{plans++;};
  vm.createContext(ctx);vm.runInContext(fs.readFileSync(require.resolve("../creative-hub.js"),"utf8"),ctx);
- return {el,ctx,requests:()=>requests,plans:()=>plans,navigation,selected:()=>selected,existing:()=>{scene=[{...blank,narration:"Déjà créé"}];ctx.refreshStudioScenarios();}};
+ return {el,ctx,archived,lastRequest:()=>lastRequest,requests:()=>requests,plans:()=>plans,navigation,selected:()=>selected,existing:()=>{scene=[{...blank,narration:"Déjà créé"}];ctx.refreshStudioScenarios();}};
 }
 test("UI proposes three and waits for selection; then creates exactly the selected scenario's storyboard",async()=>{
  const h=ui();await h.el("creative-board").onclick();
@@ -45,6 +45,10 @@ test("UI proposes three and waits for selection; then creates exactly the select
 });
 test("existing storyboard cannot be replaced with new scenario, and old suggestions cannot be chosen after changing idea",async()=>{
  const h=ui();await h.el("creative-board").onclick();const click=h.el("creative-scenario-list").children[0].children.at(-1).onclick;
- h.el("project-topic").value="Nouveau sujet";click();assert.equal(h.selected(),null);assert.equal(h.plans(),0);
- h.existing();await h.el("creative-board").onclick();assert.equal(h.requests(),1);assert.deepEqual(h.navigation,["storyboard"]);
+ h.el("creative-story-input").value="Nouveau sujet";click();assert.equal(h.selected(),null);assert.equal(h.plans(),0);
+ h.existing();assert.equal(h.el("creative-board-existing").hidden,false);
+ h.el("creative-board-existing").onclick();assert.equal(h.requests(),1);assert.deepEqual(h.navigation,["storyboard"]);
+ h.el("creative-story-input").value="Film de mariage avec ma famille.";h.el("creative-plan-count").value="10";
+ await h.el("creative-board").onclick();assert.equal(h.requests(),2);assert.equal(h.lastRequest().idee,"Film de mariage avec ma famille.");assert.equal(h.archived[0].topic,idea);assert.equal(h.archived[0].scenes[0].narration,"Déjà créé");assert.equal(h.el("production-count").value,"10");
+ h.el("creative-scenario-list").children[0].children.at(-1).onclick();assert.equal(h.plans(),1);assert.equal(h.el("production-count").value,"10");
 });

@@ -224,3 +224,18 @@ test("photo projet: persistée, conservée entre projets, incluse dans une sauve
  assert.equal(await h.ctx.newProject(),true);assert.equal(h.evalx("projectReference"),null);
  assert.equal(await h.ctx.openSavedProject(originalId),true);assert.equal(h.evalx("projectReference.key"),key);await same(await h.ctx.imageDb("get",key),image);
 });
+
+test("2.22 : valider un texte sur un storyboard existant crée un nouveau projet séparé, avec dix scènes demandées",async()=>{
+ const h=harness();h.ctx.window.StudioProduction=require("../studio-production-logic.js");h.ctx.window.studioActiveStep="project";
+ const old=h.evalx("projectId"),oldSubject=h.element("project-topic").value;
+ await h.ctx.imageDb("put","s1",image);
+ const next=await h.ctx.saveStudioStoryInput("Notre mariage avec Marion et les enfants.",10);
+ assert.notEqual(next.id,old);assert.equal(next.topic,"Notre mariage avec Marion et les enfants.");assert.equal(next.planCount,10);assert.equal(next.scenes.length,1);assert.equal(next.scenes[0].narration,"");
+ assert.equal(h.evalx("archivedProjects[0].id"),old);assert.equal(h.evalx("archivedProjects[0].topic"),oldSubject);assert.equal(h.evalx("archivedProjects[0].scenes.length"),5);assert.equal(h.media.has("s1"),true);
+ h.evalx("loadProject()");assert.equal(h.evalx("projectSnapshot().planCount"),10);
+});
+test("2.22 : validation d’un brouillon vierge conserve son identité, et l’échec de sauvegarde restaure l’ancien état",async()=>{
+ const h=harness({fresh:true});h.ctx.window.StudioProduction=require("../studio-production-logic.js");h.ctx.window.studioActiveStep="project";
+ const old=h.evalx("projectId");await h.ctx.saveStudioStoryInput("Une histoire originale",10);assert.equal(h.evalx("projectId"),old);assert.equal(h.evalx("archivedProjects.length"),0);
+ h.failPointer(true);await assert.rejects(h.ctx.saveStudioStoryInput("Nouveau texte",3),/Quota localStorage/);assert.equal(h.element("project-topic").value,"Une histoire originale");assert.equal(h.evalx("projectSnapshot().planCount"),10);
+});

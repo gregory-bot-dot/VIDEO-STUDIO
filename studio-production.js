@@ -137,7 +137,7 @@
   finally{work(false);}
  }
  $("production-prepare").onclick=()=>void prepare(false);$("production-refine").onclick=()=>void prepare(true);
- $("production-count").onchange=()=>{$("creative-plan-count").value=$("production-count").value;proposal=null;render(true);};
+ $("production-count").onchange=()=>{const before=String(projectSnapshot().planCount||6);try{if(!saveStudioPlanCount($("production-count").value))throw Error("Traitement en cours.");$("creative-plan-count").value=$("production-count").value;proposal=null;}catch(e){$("production-count").value=before;setStatus("Nombre de scènes non enregistré : "+e.message);}render(true);};
  $("production-duration").onchange=()=>{proposal=null;render(true);};
  $("production-story").onclick=async()=>{
   if(blocked()||!P.canPropose(projectSnapshot()))return;

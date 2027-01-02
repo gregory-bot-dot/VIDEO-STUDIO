@@ -58,7 +58,7 @@ async function imageDb(action,id,blob){
 }
 // Keep the active record and the library in one localStorage value, so moving or
 // deleting projects cannot partially overwrite the previous draft.
-let projectId="",archivedProjects=[],trashedProjects=[],libraryUnreadable=false,projectWorking=false,loadedLibraryRaw=null,projectUpdatedAt="",titleAuto=true,projectCaptions=null,projectFormat="9:16",projectReference=null,projectScenario=null;
+let projectId="",archivedProjects=[],trashedProjects=[],libraryUnreadable=false,projectWorking=false,loadedLibraryRaw=null,projectUpdatedAt="",titleAuto=true,projectCaptions=null,projectFormat="9:16",projectReference=null,projectScenario=null,projectPlanCount=6;
 function normalizeProjectReference(value){return value&&["style","object","character"].includes(value.mode)&&typeof value.key==="string"&&/^project-ref:[a-f0-9-]{36}$/i.test(value.key)?{key:value.key,mode:value.mode,name:String(value.name||"Photo de référence").slice(0,100)}:null;}
 function normalizeProjectScenario(value,topic){
   if(!value||typeof value!=="object"||typeof value.idea!=="string"||value.idea!==String(topic||"").trim())return null;
@@ -66,7 +66,8 @@ function normalizeProjectScenario(value,topic){
   const result={idea:value.idea,title:text(value.title,90),approach:text(value.approach,70),synopsis:text(value.synopsis,1200),visualStyle:text(value.visualStyle,300)};
   return result.title&&result.approach&&result.synopsis&&result.visualStyle?result:null;
 }
-function blankProject(){return {id:crypto.randomUUID(),title:"",topic:"",autoTitle:true,scenes:[{id:"s"+crypto.randomUUID(),title:"Scène 1",narration:"",duration:6}],source:null,updatedAt:new Date().toISOString()};}
+function normalizePlanCount(value){const n=Number(value);return Number.isInteger(n)&&n>=1&&n<=10?n:6;}
+function blankProject(){return {id:crypto.randomUUID(),title:"",topic:"",autoTitle:true,planCount:6,scenes:[{id:"s"+crypto.randomUUID(),title:"Scène 1",narration:"",duration:6}],source:null,updatedAt:new Date().toISOString()};}
 function validProject(p){return !!(p&&typeof p.title==="string"&&typeof p.topic==="string"&&Array.isArray(p.scenes)&&p.scenes.length);}
 function withProjectId(p){const {archivedProjects,trashedProjects,libraryVersion,...data}=p;return {...data,id:typeof p.id==="string"&&p.id?p.id:crypto.randomUUID()};}
 function loadProject(){
@@ -88,7 +89,7 @@ function loadProject(){
     }
     const ids=new Set([current.id]);archivedProjects=archives.filter(p=>{if(ids.has(p.id))return false;ids.add(p.id);return true;});trashedProjects=trash.filter(p=>{if(ids.has(p.id))return false;ids.add(p.id);return true;});
   }catch(e){libraryUnreadable=true;$("save-state").textContent="Stockage local illisible : ne pas effacer les données.";}
-  projectId=current.id;projectUpdatedAt=current.updatedAt||new Date().toISOString();titleAuto=current.autoTitle??!current.title.trim();$("project-title").value=current.title;$("project-topic").value=current.topic;scenes=current.scenes;projectSource=current.source||null;projectReference=normalizeProjectReference(current.reference);projectScenario=normalizeProjectScenario(current.scenario,current.topic);projectCaptions=window.StudioProduction?.captionSettings(current.captions)||current.captions||null;projectFormat=window.StudioProduction?.format(current.format)||"9:16";
+  projectId=current.id;projectUpdatedAt=current.updatedAt||new Date().toISOString();titleAuto=current.autoTitle??!current.title.trim();$("project-title").value=current.title;$("project-topic").value=current.topic;scenes=current.scenes;projectSource=current.source||null;projectReference=normalizeProjectReference(current.reference);projectScenario=normalizeProjectScenario(current.scenario,current.topic);projectPlanCount=normalizePlanCount(current.planCount);projectCaptions=window.StudioProduction?.captionSettings(current.captions)||current.captions||null;projectFormat=window.StudioProduction?.format(current.format)||"9:16";
   if(needsMigration&&!libraryUnreadable){try{writeLibrary(current,archivedProjects);}catch(e){$("save-state").textContent="Sauvegarde locale indisponible : "+e.message;}}
 }
 function writeLibrary(next,archives,trash=trashedProjects){
@@ -106,7 +107,28 @@ function commitProjectPointer(next,previous){
   if(previous.id!==destination.id&&!isBlankProject(previous))others.unshift(previous);
   writeLibrary(destination,others);return destination;
 }
-function projectSnapshot(){return {id:projectId,title:$("project-title").value,topic:$("project-topic").value,autoTitle:titleAuto,scenes,source:projectSource,reference:projectReference,scenario:normalizeProjectScenario(projectScenario,$("project-topic").value),captions:projectCaptions,format:projectFormat,updatedAt:projectUpdatedAt};}
+function projectSnapshot(){return {id:projectId,title:$("project-title").value,topic:$("project-topic").value,autoTitle:titleAuto,scenes,source:projectSource,reference:projectReference,scenario:normalizeProjectScenario(projectScenario,$("project-topic").value),planCount:projectPlanCount,captions:projectCaptions,format:projectFormat,updatedAt:projectUpdatedAt};}
+async function saveStudioStoryInput(value,count){
+  const idea=String(value||"").trim(),n=normalizePlanCount(count);
+  if(!idea)throw Error("Écris ou colle ton histoire.");
+  if(!projectChangeAllowed())throw Error("Un traitement est en cours.");
+  const p=projectSnapshot(),reusable=!p.source&&p.scenes.length===1&&window.StudioProduction?.blankScene(p.scenes[0]);
+  if(!reusable){
+    const next={...blankProject(),topic:idea,title:deriveTitle(idea),autoTitle:true,planCount:n,format:p.format};
+    if(!await changeProject(next,"Nouvelle histoire enregistrée. L’ancien projet reste dans Mes projets."))throw Error("Impossible de créer le nouveau projet.");
+    return projectSnapshot();
+  }
+  const old={topic:p.topic,title:p.title,scenario:projectScenario,count:projectPlanCount};
+  $("project-topic").value=idea;if(titleAuto)$("project-title").value=deriveTitle(idea);
+  projectScenario=normalizeProjectScenario(projectScenario,idea);projectPlanCount=n;
+  try{persist();}catch(e){$("project-topic").value=old.topic;$("project-title").value=old.title;projectScenario=old.scenario;projectPlanCount=old.count;updateMeta();throw e;}
+  return projectSnapshot();
+}
+function saveStudioPlanCount(count){
+  if(editorBusy())return false;
+  const previous=projectPlanCount;projectPlanCount=normalizePlanCount(count);
+  try{persist();return true;}catch(e){projectPlanCount=previous;updateMeta();throw e;}
+}
 function saveStudioScenario(value){
   if(editorBusy()||!window.StudioProduction?.canPropose(projectSnapshot()))throw Error("Le storyboard existe déjà ou un traitement est en cours.");
   const next=normalizeProjectScenario(value,$("project-topic").value);if(!next)throw Error("Cette proposition ne correspond plus à ton idée.");
@@ -502,7 +524,7 @@ async function storeMediaBatch(items,notice=transferNotice){
 }
 function applyProject(project){
   $("project-title").value=project.title;$("project-topic").value=project.topic;
-  scenes=project.scenes;projectId=project.id;projectUpdatedAt=project.updatedAt||projectUpdatedAt;titleAuto=project.autoTitle??!project.title.trim();projectSource=project.source||null;projectReference=normalizeProjectReference(project.reference);projectScenario=normalizeProjectScenario(project.scenario,project.topic);projectCaptions=window.StudioProduction?.captionSettings(project.captions)||project.captions||null;projectFormat=window.StudioProduction?.format(project.format)||"9:16";selectedIndex=0;
+  scenes=project.scenes;projectId=project.id;projectUpdatedAt=project.updatedAt||projectUpdatedAt;titleAuto=project.autoTitle??!project.title.trim();projectSource=project.source||null;projectReference=normalizeProjectReference(project.reference);projectScenario=normalizeProjectScenario(project.scenario,project.topic);projectPlanCount=normalizePlanCount(project.planCount);projectCaptions=window.StudioProduction?.captionSettings(project.captions)||project.captions||null;projectFormat=window.StudioProduction?.format(project.format)||"9:16";selectedIndex=0;
   previewEpoch++;clearBackupDownload();window.resetVideoAIProject?.();window.resetStudioExport?.();
   updateMeta();$("save-state").textContent="Sauvegardé sur cet appareil";
   clearPreviewMedia();return renderScenes();
