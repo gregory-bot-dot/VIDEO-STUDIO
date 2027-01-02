@@ -25,15 +25,15 @@ test("contextual image uses first shot, and Flow prompt reuses the saved directi
  const video=H.timedFlowPrompt(scene,{format:"9:16"},"image",plan.shots);
  assert.match(video,/image de référence fournie/);assert.match(video,/00:00–00:04/);assert.match(video,/00:04–00:08/);
 });
-test("opening video for an illustrated scene picks that scene's local image and reuses storyboard without another AI request",async()=>{
+test("opening video asks ANGUS for the mode once and reuses the saved storyboard shots",async()=>{
  const nodes=new Map(),storage=new Map(),media=new Map(),scene={...P.parseClipStoryboard(JSON.stringify(fixture(3)),3)[1],id:"scene-2"},p={id:"p",title:"Chien",topic:"Les sens du chien",scenes:[scene],format:"9:16"};
  const blob=new Blob([Uint8Array.from([137,80,78,71,13,10,26,10,0])],{type:"image/png"});
  function el(id){if(!nodes.has(id))nodes.set(id,{value:"",textContent:"",hidden:false,disabled:false,files:[],children:[],addEventListener(){},removeAttribute(){}});return nodes.get(id);}
  el("creative-flow-prepare").click=()=>el("creative-flow-prepare").onclick();
  let requests=0;
- const ctx={document:{getElementById:el},StudioProduction:P,projectId:"p",scenes:[scene],projectSnapshot:()=>p,selectedCard:()=>scene,readSceneMedia:async()=>blob,editorBusy:()=>false,addEventListener(){},goStudioStep(){},showStudioGeneration(){},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},imageDb:async(op,k,b)=>{if(op==="put")media.set(k,b);else if(op==="delete")media.delete(k);else return media.get(k);},crypto:require("node:crypto").webcrypto,URL:{createObjectURL:()=>"blob:scene",revokeObjectURL(){}},Blob,Uint8Array,videoStudioPlanRequest:async()=>{requests++;throw Error("unexpected call");}};
+ const ctx={document:{getElementById:el},StudioProduction:P,projectId:"p",scenes:[scene],projectSnapshot:()=>p,selectedCard:()=>scene,readSceneMedia:async()=>blob,editorBusy:()=>false,addEventListener(){},goStudioStep(){},showStudioGeneration(){},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},imageDb:async(op,k,b)=>{if(op==="put")media.set(k,b);else if(op==="delete")media.delete(k);else return media.get(k);},crypto:require("node:crypto").webcrypto,URL:{createObjectURL:()=>"blob:scene",revokeObjectURL(){}},Blob,Uint8Array,videoStudioPlanRequest:async()=>{requests++;return JSON.stringify({mode:"image",reason:"Animer l’image de départ"});}};
  vm.runInNewContext(fs.readFileSync(require.resolve("../creative-hub.js"),"utf8"),ctx);
  await ctx.openStudioPlanVideo(scene.id);
- assert.equal(el("creative-flow-mode").value,"image");assert.match(el("creative-flow-ref-status").textContent,/Image de départ/);assert.equal(requests,0);
+ assert.equal(el("creative-flow-mode").value,"image");assert.match(el("creative-flow-ref-status").textContent,/Image de départ/);assert.equal(requests,1);
  assert.match(el("creative-flow-prompt").value,/Action 2-2/);assert.equal(JSON.parse(storage.get("video-studio.flow-draft.v1")).target.sceneId,scene.id);
 });
