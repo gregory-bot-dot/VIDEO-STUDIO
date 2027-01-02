@@ -30,5 +30,5 @@ test("count is chosen before generation, and a plan starts with one image rather
  assert.match(creative,/\$\("production-count"\)\.value=\$\("creative-plan-count"\)\.value/);
  assert.match(creative,/\$\("native-image-count"\)\.value="1"/);
  const production=fs.readFileSync(require.resolve("../studio-production.js"),"utf8");
- assert.match(production,/storyboardMessages\(.*reference\?\.mode,count\)\),target,count\)/);
+ assert.match(production,/storyboardMessages\(.*reference\?\.mode,count,projectSnapshot\(\)\.scenario\)\),target,count\)/);
 });

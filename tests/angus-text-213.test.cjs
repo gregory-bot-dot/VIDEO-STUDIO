@@ -26,7 +26,7 @@ test("Studio removes direct text calls to Cloudflare and uses ANGUS relay",()=>{
  assert.match(js,/accept\(await window\.videoStudioPlanRequest\(messages\)\)/);
  assert.doesNotMatch(js,/@cf\/meta\/llama/);
  const html=fs.readFileSync(require.resolve("../index.html"),"utf8");
- assert.match(html,/studio-angus-text\.js\?v=2\.16/);assert.match(html,/id="board-angus-status"/);
+ assert.match(html,/studio-angus-text\.js\?v=2\.17/);assert.match(html,/id="board-angus-status"/);
  assert.match(html,/id="studio-angus-test"/);assert.match(html,/id="studio-angus-diagnostic"/);
 });
 test("accept existing configured ANGUS provider model responses",async()=>{
