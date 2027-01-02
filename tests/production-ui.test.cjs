@@ -5,9 +5,9 @@ const A=require("../studio-assist.js"),P=require("../studio-production-logic.js"
 const code=fs.readFileSync(path.join(__dirname,"../studio-production.js"),"utf8");
 function harness(initial,opts={}){
  const nodes=new Map();let seq=0,saveFail=false,requests=0,media=opts.media||null;
- function node(){return {children:[],dataset:{},style:{},hidden:false,disabled:false,textContent:"",value:"",append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}};}
+ function node(){return {children:[],dataset:{},style:{},hidden:false,disabled:false,textContent:"",value:"",open:false,showModal(){this.open=true},close(){this.open=false},append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}};}
  function el(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}
- const window={StudioProduction:P,StudioAssist:A,studioActiveStep:"storyboard",refreshVideoAIControls(){},videoStudioPlanRequest:async()=>{requests++;return JSON.stringify({scenes:Array.from({length:3},(_,i)=>({title:"Plan "+i,narration:"Une narration",visual:"Un plan"}))});}};
+ const window={StudioProduction:P,StudioAssist:A,studioActiveStep:"storyboard",refreshVideoAIControls(){},videoStudioPlanRequest:async()=>{requests++;if(opts.response)return opts.response;return JSON.stringify({scenes:Array.from({length:3},(_,i)=>({title:"Plan "+i,narration:"Une narration",visual:"Un plan"}))});}};
  const context={window,document:{getElementById:el,createElement:()=>node()},scenes:initial,selectedIndex:0,projectId:"p1",projectSource:null,projectCaptions:null,prepared:true,previewHasImage:false,video:{hasAttribute:()=>true},voice:{hasAttribute:()=>true},crypto:{randomUUID:()=>String(++seq)},confirm:()=>true,controls(){},editorBusy:()=>!!window.studioProductionWorking?.(),renderScenes(){},readSceneMedia:async()=>media,projectSnapshot:()=>({id:context.projectId,topic:"La Lune",title:"Test",scenes:context.scenes,source:context.projectSource,captions:context.projectCaptions}),persist:()=>{if(saveFail)throw Error("Quota localStorage");window.refreshStudioProduction?.();},selectedCard:()=>context.scenes[context.selectedIndex],openEditor(){},selectScene:i=>{context.selectedIndex=i;}};
  vm.createContext(context);vm.runInContext(code,context);
  const settled=async()=>{for(let i=0;i<100&&window.studioProductionWorking();i++)await new Promise(r=>setImmediate(r));};
@@ -33,4 +33,33 @@ test("préparation locale d'un projet existant, aucun appel IA et retour à l'an
  const old=[{id:"1",title:"Plan A",duration:5,narration:"Bonjour",imageKey:"image"},{id:"2",title:"Plan B",duration:6,clipKey:"clip"}];
  const h=harness(old);h.fail(true);await h.click("production-prepare");assert.equal(h.context.scenes,old);assert.match(h.el("production-status").textContent,/Quota localStorage/);
  h.fail(false);await h.click("production-prepare");assert.equal(h.requests(),0);assert.equal(h.context.scenes[0].productionPlan.source,"image");assert.equal(h.context.scenes[1].productionPlan.source,"keep");assert.equal(h.context.scenes[1].clipKey,"clip");
+});
+
+
+const variantResponse=JSON.stringify({variants:[1,2,3].map(i=>({label:"Version "+i,visual:"Une nouvelle composition visuelle numéro "+i,camera:"Plan large",movement:"Travelling doux",flow:{reason:"Continuité",shots:[{visual:"Un personnage marche",camera:"Plan large",movement:"Travelling"}]}}))});
+test("variantes à la demande : choix unique, durée, narration et autres scènes inchangées",async()=>{
+ const initial=[{id:"s1",title:"Départ",duration:8,narration:"Notre histoire commence.",visual:"Image initiale",planApproved:"old",reviewApproved:"old"},{id:"s2",title:"Suite",duration:8,narration:"La suite"}];
+ const h=harness(initial,{response:variantResponse});
+ await h.context.window.openStudioSceneVariants("s1");
+ assert.equal(h.requests(),1);assert.equal(h.context.scenes,initial);
+ const cards=h.el("scene-variants-list").children;assert.equal(cards.length,3);
+ cards[1].children.at(-1).children.find(x=>x.textContent==="Utiliser cette variante").onclick();await h.settled();
+ const [chosen,untouched]=h.context.scenes;
+ assert.equal(chosen.id,"s1");assert.equal(chosen.narration,initial[0].narration);assert.equal(chosen.duration,8);assert.match(chosen.visual,/2$/);assert.equal(chosen.planApproved,null);assert.ok(P.currentFlowPlan(chosen));assert.equal(untouched,initial[1]);assert.equal(h.el("scene-variants-dialog").open,false);
+});
+test("variantes consultables mais jamais applicables à un média ancien non signalé",async()=>{
+ const initial=[{id:"s1",title:"Départ",duration:8,visual:"Initiale",narration:"Texte"}];
+ const h=harness(initial,{response:variantResponse,media:new Blob(["x"])});
+ await h.context.window.openStudioSceneVariants("s1");
+ assert.equal(h.context.scenes,initial);assert.equal(h.el("scene-variants-list").children.length,3);
+ assert.equal(h.el("scene-variants-list").children[0].children.at(-1).children.some(x=>x.textContent==="Utiliser cette variante"),false);
+ assert.match(h.el("scene-variants-status").textContent,/médias existants/);
+});
+test("variante obsolète ou stockage en échec ne modifie pas le projet",async()=>{
+ const initial=[{id:"s1",title:"Départ",duration:8,visual:"Initiale",narration:"Texte"}];
+ const h=harness(initial,{response:variantResponse});
+ await h.context.window.openStudioSceneVariants("s1");
+ const apply=()=>h.el("scene-variants-list").children[0].children.at(-1).children.find(x=>x.textContent==="Utiliser cette variante").onclick();
+ h.fail(true);apply();await h.settled();assert.equal(h.context.scenes,initial);assert.match(h.el("scene-variants-status").textContent,/Quota localStorage/);
+ h.fail(false);h.context.projectId="p2";apply();await h.settled();assert.equal(h.context.scenes,initial);assert.match(h.el("scene-variants-status").textContent,/projet a changé/);
 });

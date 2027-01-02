@@ -242,7 +242,8 @@ async function renderScenes(){
    const flow=window.StudioProduction?.currentFlowPlan(s);if(flow){const cuts=document.createElement("details"),sum=document.createElement("summary");cuts.className="scene-visual-details";sum.textContent=flow.shots.length+" plan"+(flow.shots.length>1?"s":"")+" · clip de 8 s";cuts.append(sum);const step=8/flow.shots.length;for(const [j,shot] of flow.shots.entries()){const line=document.createElement("p");line.textContent=j*step+"–"+(j+1)*step+" s · "+shot.visual+" · "+shot.camera+" · "+shot.movement;cuts.append(line);}info.append(cuts);}
    const edit=document.createElement("button");edit.className="edit-scene";edit.type="button";edit.textContent="Modifier";edit.addEventListener("click",()=>openEditor(i));
    const ai=document.createElement("button");ai.className="edit-scene ai-scene";ai.type="button";ai.textContent="Créer image";ai.addEventListener("click",()=>window.openStudioPlanImage?.(s.id));const videoBtn=document.createElement("button");videoBtn.className="edit-scene ai-scene";videoBtn.type="button";videoBtn.textContent="Créer vidéo";videoBtn.addEventListener("click",()=>window.openStudioPlanVideo?.(s.id));
-   const actions=document.createElement("div");actions.className="scene-actions";actions.append(edit,ai,videoBtn);card.append(thumb,info,actions);list.append(card);
+   const variants=document.createElement("button");variants.className="edit-scene";variants.type="button";variants.textContent="3 variantes IA";variants.addEventListener("click",()=>window.openStudioSceneVariants?.(s.id));
+   const actions=document.createElement("div");actions.className="scene-actions";actions.append(edit,ai,videoBtn,variants);card.append(thumb,info,actions);list.append(card);
    if(thumbObserver){entries.set(thumb,[s,thumb]);thumbObserver.observe(thumb);}else{queue.push([s,thumb]);}
  }
  if(!thumbObserver){if(step)pump();else for(const [s,t] of queue)await loadThumb(s,t);}

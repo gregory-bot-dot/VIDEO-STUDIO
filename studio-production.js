@@ -22,6 +22,48 @@
   plan.shots.forEach((shot,i)=>d.append(node("p","helper",i*step+"–"+(i+1)*step+" s · "+shot.visual+" · "+shot.camera+" · "+shot.movement)));
   return d;
  }
+ let variantDraft=null;
+ const variantDialog=$("scene-variants-dialog"),variantStatus=m=>$("scene-variants-status").textContent=m;
+ $("scene-variants-close").onclick=()=>variantDialog.close();
+ function variantSceneKey(){return JSON.stringify([snapshotKey(),projectSnapshot().reference?.mode,scenes.map(s=>[s.camera,s.movement,s.subtitle,s.flowPlan,s.voiceUrl])]);}
+ async function applyVariant(draft,v){
+  if(blocked()||variantDraft!==draft)return;
+  if(draft.key!==variantSceneKey()){variantStatus("Le projet a changé. Relance les variantes.");return;}
+  const s=scenes.find(x=>x.id===draft.id);if(!s)return;
+  work(true);
+  try{
+   if(P.sceneHasMedia(s))throw Error("La scène contient déjà des médias. Tu peux copier la variante sans les remplacer.");
+   for(const kind of ["image","clip","voice"])if(await readSceneMedia(s,kind))throw Error("La scène contient déjà des médias. Tu peux copier la variante sans les remplacer.");
+   if(draft.key!==variantSceneKey())throw Error("Le projet a changé. Relance les variantes.");
+   updateScene(s.id,x=>withPlan(P.applySceneVariant(x,v)));variantDraft=null;variantDialog.close();setStatus("Variante enregistrée. Relis et valide le nouveau plan.");
+  }catch(e){variantStatus(e.message);}
+  finally{work(false);}
+ }
+ window.openStudioSceneVariants=async id=>{
+  if(blocked())return;
+  const i=scenes.findIndex(s=>s.id===id);if(i<0)return;
+  const s=scenes[i],draft={id,key:variantSceneKey()},list=$("scene-variants-list");variantDraft=draft;
+  $("scene-variants-title").textContent="Scène "+(i+1)+" · 3 variantes";
+  list.replaceChildren();variantStatus("ANGUS prépare trois mises en scène…");if(!variantDialog.open)variantDialog.showModal();
+  work(true);
+  try{
+   const options=P.parseSceneVariants(await window.videoStudioPlanRequest(P.sceneVariantMessages(s,projectSnapshot(),i)),s);
+   if(draft.key!==variantSceneKey())throw Error("Le projet a changé. Relance les variantes.");
+   let hasMedia=P.sceneHasMedia(s);
+   if(!hasMedia)for(const kind of ["image","clip","voice"])if(await readSceneMedia(s,kind)){hasMedia=true;break;}
+   if(draft.key!==variantSceneKey())throw Error("Le projet a changé. Relance les variantes.");
+   variantStatus(hasMedia?"Les médias existants restent intacts. Tu peux copier une variante.":"Choisis une variante ou conserve ta scène actuelle.");
+   list.replaceChildren(...options.map(v=>{
+    const item=node("article","production-item");item.append(node("strong","",v.label),node("p","helper",v.visual),node("p","helper",v.camera+" · "+v.movement));
+    if(v.flow){const detail=flowDetails(P.applySceneVariant({title:s.title,narration:s.narration,duration:s.duration},v));if(detail)item.append(detail);}
+    const actions=node("div","production-actions");
+    actions.append(button("Copier description",async()=>{try{await navigator.clipboard.writeText(v.visual);variantStatus("Description copiée.");}catch{variantStatus("Copie automatique indisponible : sélectionne le texte de la description.");}}));
+    if(!hasMedia)actions.append(button("Utiliser cette variante",()=>void applyVariant(draft,v),true));
+    item.append(actions);return item;
+   }));
+  }catch(e){variantStatus("Variantes indisponibles. "+e.message+" Scène conservée.");}
+  finally{work(false);}
+ };
  function renderProposal(){
   const visible=!!proposal&&proposal.key===snapshotKey()&&P.canPropose(projectSnapshot());$("production-proposal").hidden=!visible;
   if(!visible){if(proposal)proposal=null;return;}

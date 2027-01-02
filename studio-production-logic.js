@@ -84,6 +84,27 @@
    const scene={...p,duration:8};return {...scene,flowPlan:{...flow,basis:flowBasis(scene)}};
   });
  }
+ function sceneVariantMessages(s,p,index){
+  const describe=x=>x?{title:clean(x.title,80),narration:clean(x.narration,220),visual:clean(x.visual,300),camera:clean(x.camera,90),movement:clean(x.movement,90)}:null;
+  return [{role:"system",content:`Propose exactement trois variantes visuelles distinctes pour UNE scène du scénario sélectionné. Ne change ni le rôle narratif, ni les personnages, ni la narration, ni la durée, ni la continuité avec les scènes voisines. Change la mise en scène, l’action visuelle compatible avec le récit, le cadrage ou l’ambiance. Chaque visual est un prompt d’image contextuelle autonome (personnages, action initiale, décor, lumière, composition). Ne prétends pas avoir vu une photo non fournie. Respecte le mode de référence et le style du scénario. Pour une durée de 8 s, chaque flow contient 1, 2 ou 4 plans internes de durée égale, avec raison, action, cadrage et mouvement ; pour une autre durée flow peut être null. Reste concis : visual de scène 200 caractères, plans internes visual 100 caractères, camera et movement 45 caractères. JSON uniquement : {"variants":[{"label":"direction","visual":"image initiale","camera":"cadrage","movement":"action et caméra","flow":{"reason":"raison","shots":[{"visual":"action","camera":"cadrage","movement":"mouvement"}]}}]}. Aucun média, lien ni musique.`},{role:"user",content:JSON.stringify({sujet:clean(p.topic,1000),scenario:p.scenario||null,reference:p.reference?.mode||null,duree:s.duration,scene:describe(s),precedente:describe(p.scenes?.[index-1]),suivante:describe(p.scenes?.[index+1])})}];
+ }
+ function parseSceneVariants(raw,s){
+  const r=json(raw);if(!Array.isArray(r?.variants)||r.variants.length!==3)throw Error("ANGUS doit proposer exactement trois variantes.");
+  const parts=r.variants.map(x=>{
+   const part={label:clean(typeof x?.label==="string"?x.label:"",80),visual:clean(typeof x?.visual==="string"?x.visual:"",850),camera:clean(typeof x?.camera==="string"?x.camera:"",180),movement:clean(typeof x?.movement==="string"?x.movement:"",180),flow:Number(s.duration)===8?normalizeFlowPlan(x?.flow):null};
+   if(!part.label||part.visual.length<25||!part.camera||!part.movement||(Number(s.duration)===8&&!part.flow))throw Error("Une variante est incomplète. Réessaie.");
+   return part;
+  });
+  if(new Set(parts.map(x=>fold(x.visual))).size!==3||parts.some(x=>fold(x.visual)===fold(s.visual)))throw Error("Les trois variantes doivent être distinctes de la scène initiale.");
+  return parts;
+ }
+ function applySceneVariant(s,v){
+  if(sceneHasMedia(s))throw Error("Cette scène contient déjà des médias.");
+  const next={...s,visual:v.visual,camera:v.camera,movement:v.movement,productionPlan:null,planApproved:null,reviewApproved:null,flowPlan:null};
+  if(Number(s.duration)===8){const flow=normalizeFlowPlan(v.flow);if(!flow)throw Error("Découpage vidéo incomplet.");next.flowPlan={...flow,basis:flowBasis(next)};}
+  return next;
+ }
+ const sceneHasMedia=s=>!!(A.hasImage(s)||A.hasClip(s)||s?.hasVoice||s?.voiceKey||s?.voiceUrl);
  function batchMessages(scenes,topic){
   if(!scenes.length||scenes.length>12)throw Error("L’IA prépare jusqu’à 12 scènes à la fois.");
   return [{role:"system",content:"Propose pour CHAQUE scène une source stock (plans réels), ai (événement fictif/spécifique), image (illustration disponible), et 3 à 5 mots-clés concrets en anglais pour les banques vidéo. Si clip existant, utilise keep. JSON strict {plans:[{index,source,query}]}, avec un index par scène, aucun markdown, aucune donnée privée ni URL."},{role:"user",content:JSON.stringify({topic:clean(topic,300),scenes:scenes.map((s,i)=>({index:i,title:clean(s.title,100),visual:clean(s.visual,260),narration:clean(s.narration,220),image:A.hasImage(s),clip:A.hasClip(s)}))})}];
@@ -96,6 +117,6 @@
   if(!Number.isFinite(clipSeconds)||clipSeconds<=0||!Number.isFinite(sceneSeconds)||sceneSeconds-clipSeconds<.15||elapsedSeconds<clipSeconds)return null;
   return Math.max(0,Math.min(1,(elapsedSeconds-clipSeconds)/(sceneSeconds-clipSeconds)));
  }
- return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,planCount,storyboardMessages,parseStoryboard,clipStoryboardMessages,parseClipStoryboard,currentFlowPlan,batchMessages,parseBatch,tailProgress};
+ return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,planCount,storyboardMessages,parseStoryboard,clipStoryboardMessages,parseClipStoryboard,currentFlowPlan,sceneVariantMessages,parseSceneVariants,applySceneVariant,sceneHasMedia,batchMessages,parseBatch,tailProgress};
 });
 

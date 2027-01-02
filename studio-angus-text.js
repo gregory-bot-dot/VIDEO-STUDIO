@@ -62,12 +62,12 @@ function reloadIfDisconnected(){
  if(checking||[...pending.values()].some(p=>p.type==="complete"))return;
  if(info.connected){void refresh();return;}
  // Reload only the invisible session: useful after signing in on the ANGUS tab.
- if(frame){loaded=false;frame.src="./studio-angus-session.html?v=2.20";}
+ if(frame){loaded=false;frame.src="./studio-angus-session.html?v=2.21";}
 }
 function openConnection(){window.open("https://gregory-bot-dot.github.io/ANGUS/","_blank","noopener,noreferrer");}
 function reportOutputError(){if(!lastError)lastError="ANGUS a répondu, mais la réponse ne contient pas les éléments attendus. Réessaie la génération.";render();}
 window.studioAngusText={complete,refresh,openConnection,testConnection,reportOutputError,state:()=>({...info,lastProvider,lastError})};
-frame=document.createElement("iframe");frame.hidden=true;frame.title="Session ANGUS";frame.setAttribute("aria-hidden","true");frame.addEventListener("load",()=>{loaded=true;void refresh();});frame.src="./studio-angus-session.html?v=2.20";document.body.append(frame);
+frame=document.createElement("iframe");frame.hidden=true;frame.title="Session ANGUS";frame.setAttribute("aria-hidden","true");frame.addEventListener("load",()=>{loaded=true;void refresh();});frame.src="./studio-angus-session.html?v=2.21";document.body.append(frame);
 for(const id of ["studio-angus-connect","board-angus-connect"])if(el(id))el(id).onclick=openConnection;
 for(const id of ["studio-angus-refresh","board-angus-refresh"])if(el(id))el(id).onclick=()=>reloadIfDisconnected();
 for(const id of ["studio-angus-test","board-angus-test"])if(el(id))el(id).onclick=()=>void testConnection();
