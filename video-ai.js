@@ -356,7 +356,7 @@ async function selectTarget(id,{force=false}={}){
  const scene=scenes.find(s=>s.id===id)||selectedCard();if(!scene)return;
  $id("ai-scene-select").value=scene.id;
  if(target?.projectId===projectId&&target?.id===scene.id&&target.title===scene.title&&!force){sync();if(!authClient||!protocolReady){try{await initAuth();await checkProtocol();void refreshQuota();}catch(e){status(e.message);}}return;}
- target={id:scene.id,title:scene.title,projectId};++promptEpoch;
+ target={id:scene.id,title:scene.title,projectId};window.updateNativePlanPrompt?.(scene);++promptEpoch;
  const epoch=++openEpoch;completed=false;resetResult();clearImage();$id("ai-scene-title").textContent=scene.title;
  $id("ai-model").value=scene.imageUrl||scene.imageKey?"wan":"ltx";restoreDraft(scene);$id("ai-prompt-status").textContent="Une description modifiable, sans lancer de vidéo. Le texte de la scène est transmis à AI Hub.";$id("ai-image-source").value="scene";$id("ai-image").value="";status("Prêt.");sync();
  try{if($id("ai-model").value==="ltx"&&await readSceneMedia(scene,"image")&&epoch===openEpoch&&$id("ai-model").value==="ltx"&&!drafts.has(draftKey())){$id("ai-model").value="wan";restoreDraft(scene);}}catch{}

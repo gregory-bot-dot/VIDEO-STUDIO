@@ -51,7 +51,7 @@ el("show-video").onclick=()=>window.showStudioGeneration("video");
 window.showStudioGeneration("image");
 function countClips(){return scenes.filter(s=>s.hasClip||s.clipUrl).length;}
 function updateSummary(){
- window.refreshStockCredits?.();window.refreshStudioProduction?.();window.refreshStudioMontage?.();window.refreshStorylabImage?.();
+ window.refreshStudioReference?.();window.refreshStockCredits?.();window.refreshStudioProduction?.();window.refreshStudioMontage?.();window.refreshStorylabImage?.();
  const total=scenes.reduce((n,s)=>n+(Number(s.duration)||0),0);
  el("project-clips").textContent=countClips();el("board-summary").textContent=scenes.length+" scènes · "+seconds(total);el("board-selected").textContent=selectedCard()?"Scène "+(selectedIndex+1)+" sélectionnée":"";
  if(active==="edit")renderTimeline();

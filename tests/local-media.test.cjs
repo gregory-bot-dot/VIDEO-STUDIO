@@ -210,3 +210,17 @@ test("2.7 format stocké avec le projet puis restauré dans sa sauvegarde",async
  const saved=await h.evalx("buildBackup(projectSnapshot(),readSceneMedia)");const decoded=await h.ctx.parseBackup(saved.blob);
  assert.equal(decoded.project.format,"16:9");await h.ctx.newProject();assert.equal(h.evalx("projectFormat"),"9:16");
 });
+
+
+test("photo projet: persistée, conservée entre projets, incluse dans une sauvegarde restaurée avec une nouvelle clé",async()=>{
+ const h=harness();const key="project-ref:"+crypto.randomUUID();
+ await h.ctx.imageDb("put",key,image);
+ h.evalx("projectReference="+JSON.stringify({key,mode:"character",name:"Chien.png"})+";persist()");
+ const originalId=h.evalx("projectId");
+ const saved=await h.evalx("buildBackup(projectSnapshot(),readSceneMedia)");
+ assert.equal(saved.count,1);
+ const parsed=await h.ctx.parseBackup(saved.blob);
+ assert.equal(parsed.project.reference.mode,"character");assert.notEqual(parsed.project.reference.key,key);await same(parsed.items[0][1],image);
+ assert.equal(await h.ctx.newProject(),true);assert.equal(h.evalx("projectReference"),null);
+ assert.equal(await h.ctx.openSavedProject(originalId),true);assert.equal(h.evalx("projectReference.key"),key);await same(await h.ctx.imageDb("get",key),image);
+});

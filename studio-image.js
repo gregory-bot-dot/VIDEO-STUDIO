@@ -25,7 +25,7 @@
   const connect=$("native-image-connect");connect.disabled=isDirect||loading||busy||committing||!!u;
   connect.textContent=u?"Google Storylab connecté":root.storylabAuth?"Se connecter avec Google":"Charger la connexion Google";
   $("native-image-generate").disabled=busy||committing||(isDirect?!key:!u)||!$("native-image-free").checked||!!cooldown;
-  for(const id of ["native-image-count","native-image-transport","native-image-key","native-image-mode","native-image-style","native-image-ratio","native-image-prompt","native-image-prepare","native-image-file","native-image-free"])$(id).disabled=busy||committing;
+  for(const id of ["native-project-ref-use","native-project-ref-edit","native-image-count","native-image-transport","native-image-key","native-image-mode","native-image-style","native-image-ratio","native-image-prompt","native-image-prepare","native-image-file","native-image-free"])$(id).disabled=busy||committing;
   $("native-image-key-save").disabled=busy||committing||!H.validKey($("native-image-key").value.trim());
   $("native-image-key-forget").disabled=busy||committing||!localStudioKey();
   $("native-image-flow").disabled=busy||committing||!result?.blob;
@@ -54,6 +54,7 @@
   });
  }
  function clearGallery(){gallery=[];renderGallery();clear();}
+ root.validateStudioReferenceImage=async file=>readable(await H.file(file));
  function capture(){
   if($("native-image-mode").value==="standalone")return {target:null,label:"Image indépendante"};
   const s=selected(),p=projectSnapshot();if(!s)throw Error("Sélectionne d'abord une scène.");
@@ -104,6 +105,7 @@
  $("native-image-flow").onclick=()=>{const item=root.getStudioImageReference();if(item)void root.useStudioImageInFlow?.(item);};
  $("native-image-transport").onchange=()=>{$("native-image-free").checked=false;status(direct()?"Connexion directe sélectionnée.":"Mode serveur choisi manuellement.");refresh();};
  $("native-image-mode").onchange=()=>{const independent=$("native-image-mode").value==="standalone";status(independent?"Image indépendante : écris une description, puis télécharge le résultat.":"La prochaine génération sera liée à la scène sélectionnée.");};
+ root.updateNativePlanPrompt=s=>{if(busy||committing)return;try{$("native-image-prompt").value=H.scenePrompt(s,projectSnapshot());$("native-image-ratio").value=H.ratio(projectSnapshot().format);$("native-image-mode").value="scene";}catch{$("native-image-prompt").value="";}};
  $("native-image-prepare").onclick=()=>{
   if(busy||committing)return;
   const s=selected(),p=projectSnapshot();if(!s)return status("Sélectionne d'abord une scène.");
@@ -121,6 +123,8 @@
   const count=H.imageCount($("native-image-count").value);let completed=0;
   busy=true;refresh();
   try{
+   const ref=await root.readStudioProjectReference?.();
+   if(ref){if(!isDirect)throw Error("Pour utiliser une photo de référence, choisis la connexion directe Agnes dans les réglages.");const raw=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error("Photo illisible."));reader.readAsDataURL(ref.blob);});payload=H.payload($("native-image-prompt").value,$("native-image-style").value,$("native-image-ratio").value,{mode:ref.mode,data:raw});}
    const token=isDirect?key:await u.getIdToken(true);
    for(let i=0;i<count;i++){
    if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié.");
@@ -200,7 +204,11 @@
  function imageCount(v){const n=Number(v);return Number.isInteger(n)&&n>=1&&n<=10?n:1;}
  function ratio(v){return RATIOS.includes(v)?v:"9:16";}
  function scenePrompt(s,p){const visual=clean(s?.visual,950)||clean(s?.title,180);if(!visual||/^scène \d+$/i.test(visual))throw Error("Ajoute une description à la scène ou saisis un prompt libre.");return ["Sujet : "+visual,clean(p?.topic,220)?"Contexte : "+clean(p.topic,220):"",clean(s?.camera,150)?"Cadrage : "+clean(s.camera,150):""].filter(Boolean).join(". ").slice(0,1600);}
- function payload(prompt,style,format){const text=clean(prompt,1600);if(!text||!Object.hasOwn(STYLES,style)||!RATIOS.includes(format))throw Error("Description ou paramètres invalides.");return {model:"agnes-image-2.5-flash",prompt:[text,STYLES[style],"Sans texte incrusté ni logo."].filter(Boolean).join(" "),size:"1K",ratio:format,extra_body:{response_format:"b64_json"}};}
+ const referenceDirections={style:"Reproduire uniquement la direction artistique de l’image de référence (technique, couleurs, textures et lumière), pas son sujet ni sa composition.",object:"Si l’objet de référence intervient dans le plan, conserver précisément sa forme, ses proportions, ses couleurs et ses détails distinctifs. Modifier seulement le contexte et le cadrage.",character:"Si la personne ou l’animal de référence apparaît dans le plan, conserver son apparence reconnaissable, ses traits, ses proportions et ses marques distinctives. Adapter la pose, l’expression, le décor et l’éclairage au scénario."};
+ function payload(prompt,style,format,reference){const text=clean(prompt,1600);if(!text||!Object.hasOwn(STYLES,style)||!RATIOS.includes(format))throw Error("Description ou paramètres invalides.");
+  if(reference&&(!Object.hasOwn(referenceDirections,reference.mode)||typeof reference.data!=="string"||!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(reference.data)||reference.data.length>MAX_ENCODED+100))throw Error("Photo de référence invalide.");
+  return {model:"agnes-image-2.5-flash",prompt:[text,reference?.mode==="style"?"":STYLES[style],reference&&referenceDirections[reference.mode],"Sans texte incrusté ni logo."].filter(Boolean).join(" "),size:"1K",ratio:format,extra_body:{response_format:"b64_json"},...(reference?{image:reference.data}:{})};}
+
  function validTime(v){const x=Number(v);return Number.isFinite(x)&&x>0?x:0;}
  function retrySeconds(...hints){const now=Date.now();return Math.max(30,...hints.map(v=>{if(v===null||v===undefined||v==="")return 0;const n=Number(v);if(Number.isFinite(n))return Math.max(0,Math.ceil(n));const d=Date.parse(v);return Number.isFinite(d)?Math.max(0,Math.ceil((d-now)/1000)):0;}));}
  function validKey(k){return typeof k==="string"&&/^sk-[A-Za-z0-9._~+\/=:-]{1,497}$/.test(k);}

@@ -45,15 +45,15 @@
  function canPropose(p){return !!clean(p?.topic)&&p?.scenes?.length===1&&blankScene(p.scenes[0])&&!p.source;}
  const durationChoice=v=>[15,30,60,90].includes(Number(v))?Number(v):60;
  function sceneCount(target){return Math.max(3,Math.min(12,Math.round(durationChoice(target)/7)));}
- function storyboardMessages(topic,target){
+ function storyboardMessages(topic,target,referenceMode){
   const d=durationChoice(target),count=sceneCount(d);
-  return [{role:"system",content:"Tu prépares un storyboard vidéo vertical français. Retourne UNIQUEMENT un JSON valide avec une clé scenes, tableau de exactement "+count+" objets {title, narration, visual}. Titres courts, narration française adaptée à environ "+Math.round(d/count)+" secondes (environ "+Math.round(d/count*2.2)+" mots), description visuelle française concrète. Accroche, développement, conclusion. N'invente pas de chiffres, citations ou faits spécifiques non établis; signale les hypothèses, laisse les vérifications à l'utilisateur. Aucun média, URL, musique, instructions techniques ni markdown."},{role:"user",content:JSON.stringify({sujet:clean(topic,1000),duree_secondes:d})}];
+  return [{role:"system",content:"Tu prépares un storyboard vidéo vertical français. Retourne UNIQUEMENT un JSON valide avec une clé scenes, tableau de exactement "+count+" objets {title, narration, visual, camera, movement}. Titres courts, narration française adaptée à environ "+Math.round(d/count)+" secondes (environ "+Math.round(d/count*2.2)+" mots), description visuelle française concrète de 2 à 3 phrases : sujet précis, action, décor, lumière et composition, utilisable comme prompt d’image indépendant. Camera : cadrage ; movement : mouvement de caméra et action pour vidéo. Les scènes forment une histoire continue, avec une accroche, un développement et une conclusion. Garde des éléments récurrents cohérents et ne décris jamais une photo que tu n’as pas reçue. N'invente pas de chiffres, citations ou faits spécifiques non établis; signale les hypothèses, laisse les vérifications à l'utilisateur. Aucun média, URL, musique, instructions techniques ni markdown."},{role:"user",content:JSON.stringify({sujet:clean(topic,1000),duree_secondes:d,reference:referenceMode||null})}];
  }
  function json(raw){return JSON.parse(String(raw??"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));}
  function parseStoryboard(raw,target){
   const d=durationChoice(target),count=sceneCount(d),r=json(raw);
   if(!Array.isArray(r?.scenes)||r.scenes.length!==count)throw Error("Le storyboard proposé est incomplet. Aucun projet modifié.");
-  const parts=r.scenes.map(x=>{if(typeof x?.title!=="string"||typeof x?.narration!=="string"||typeof x?.visual!=="string")throw Error("Scène IA invalide.");const title=clean(x.title,80),narration=clean(x.narration,600),visual=clean(x.visual,500);if(!title||!narration||!visual)throw Error("Une scène proposée est vide.");return {title,narration,visual,subtitle:""};});
+  const parts=r.scenes.map(x=>{if(typeof x?.title!=="string"||typeof x?.narration!=="string"||typeof x?.visual!=="string")throw Error("Scène IA invalide.");const title=clean(x.title,80),narration=clean(x.narration,600),visual=clean(x.visual,500);if(!title||!narration||!visual)throw Error("Une scène proposée est vide.");return {title,narration,visual,subtitle:"",camera:clean(x.camera,180),movement:clean(x.movement,180)};});
   let used=0;return parts.map((p,i)=>{const duration=i===count-1?Math.round((d-used)*10)/10:Math.round(d/count*10)/10;used+=duration;return {...p,duration};});
  }
  function batchMessages(scenes,topic){
@@ -70,3 +70,4 @@
  }
  return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,storyboardMessages,parseStoryboard,batchMessages,parseBatch,tailProgress};
 });
+

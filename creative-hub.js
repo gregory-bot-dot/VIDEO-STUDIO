@@ -20,7 +20,7 @@
    use.onclick=async()=>{if(blocked()){ideaStatus("Termine le traitement en cours.");return;}
     use.disabled=true;
     try{const p={...blankProject(),title:item.title,topic:(item.category?item.category+" : ":"")+item.description,autoTitle:false};
-     if(await changeProject(p,"Projet créé depuis l’atelier d’idées.")){root.goStudioStep?.("project");$("creative-ideas").hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");ideaStatus("Idée sélectionnée.");}
+     if(await changeProject(p,"Projet créé depuis l’atelier d’idées.")){root.goStudioStep?.("storyboard");$("creative-ideas").hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");ideaStatus("Idée sélectionnée.");const b=$("production-story");if(!b.disabled)b.click();}
      else ideaStatus("Le projet n’a pas été créé. Vérifie le message de la bibliothèque.");
     }finally{use.disabled=false;}
    };
@@ -40,8 +40,8 @@
  };
  $("creative-connect").onclick=()=>{root.goStudioStep?.("ai");root.showStudioGeneration?.("video");$("ai-auth-status").scrollIntoView?.({block:"center"});};
  $("creative-board").onclick=()=>{root.goStudioStep?.("storyboard");const b=$("production-story");if($("project-topic").value.trim()&&!b.disabled)b.click();};
- $("creative-images").onclick=()=>{root.goStudioStep?.("ai");root.showStudioGeneration?.("image");$("native-image-panel").open=true;if($("project-topic").value.trim()&&!$("native-image-prompt").disabled){$("native-image-prompt").value=$("project-topic").value.trim().slice(0,1600);} };
- $("creative-flow").onclick=()=>{root.goStudioStep?.("ai");root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};
+ root.openStudioPlanImage=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("image");$("native-image-panel").open=true;$("native-image-prepare").click();};
+ root.openStudioPlanVideo=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};
  function currentScene(){return root.videoStudioMediaScene?.()||selectedCard();}
  function matched(){return H.matchTarget(flowTarget,projectId,currentScene()?.id);}
  const refMatches=()=>H.matchTarget(reference?.target,projectId,currentScene()?.id);
@@ -54,7 +54,7 @@
   $("creative-flow-ref-download").hidden=!valid;
   $("creative-flow-ref-clear").hidden=!reference;
   $("creative-flow-wan").disabled=!valid||refBusy||flowBusy;
-  for(const id of ["creative-flow-ref-scene","creative-flow-ref-last","creative-flow-ref-file"])$(id).disabled=refBusy||flowBusy;
+  for(const id of ["creative-flow-ref-scene","creative-flow-ref-last","creative-flow-ref-project","creative-flow-ref-file"])$(id).disabled=refBusy||flowBusy;
   if(reference&&!valid)refStatus("Cette référence appartient à une autre scène. Sélectionne-la ou choisis une nouvelle image.");
  }
  function presentReference(record){
@@ -105,6 +105,7 @@
   const s=currentScene(),p=projectId;if(!s)return refStatus("Sélectionne une scène.");
   try{const blob=await readSceneMedia(s,"image");if(!blob)throw Error("Cette scène n’a pas d’image locale. Choisis une image générée ou un fichier.");if(p!==projectId||s.id!==currentScene()?.id)throw Error("La scène a changé.");await setReference({blob,label:"Illustration de "+s.title,description:s.visual||""});}catch(e){refStatus(e.message);}
  };
+ $("creative-flow-ref-project").onclick=async()=>{try{const ref=await root.readStudioProjectReference?.({ignoreSelection:true});if(!ref)return refStatus("Ajoute d’abord une photo de référence au projet.");await setReference({blob:ref.blob,label:"Photo du projet — image de départ",description:"Animer le sujet visible sur la photo de départ."});}catch(e){refStatus(e.message);}};
  $("creative-flow-ref-last").onclick=()=>{const item=root.getStudioImageReference?.();if(!item)return refStatus("Aucune image générée disponible en aperçu. Génère ou importe une image.");void setReference(item);};
  $("creative-flow-ref-file").onchange=()=>{const file=$("creative-flow-ref-file").files[0];$("creative-flow-ref-file").value="";if(file)void setReference({blob:file,label:file.name||"Image importée"});};
  $("creative-flow-ref-clear").onclick=async()=>{
