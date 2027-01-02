@@ -11,7 +11,7 @@ export async function requestStudioText({token,system,user,fetchImpl=fetch,timeo
    const reason=typeof data.message==="string"?data.message:"HTTP "+response.status;
    throw Error("ANGUS : "+reason);
   }
-  if(data.metadata?.billingPolicy!=="free-only"||data.metadata?.provider!=="openrouter"||data.metadata?.model!=="openrouter/free"||typeof data.text!=="string"||!data.text.trim())throw Error("Politique 0 € non confirmée. Aucun autre moteur lancé.");
+  if(data.metadata?.billingPolicy!=="free-only"||!((data.metadata?.provider==="openrouter"&&data.metadata?.model==="openrouter/free")||(data.metadata?.provider==="cloudflare"&&data.metadata?.model==="@cf/meta/llama-3.3-70b-instruct-fp8-fast"))||typeof data.text!=="string"||!data.text.trim())throw Error("Politique 0 € non confirmée. Aucun autre moteur lancé.");
   return {text:data.text.trim(),provider:data.metadata.provider,model:data.metadata.model};
  }catch(e){if(e.name==="AbortError")throw Error("ANGUS met trop de temps à répondre. Aucun nouvel appel automatique.");throw e;}
  finally{clearTimeout(timer);}

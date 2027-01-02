@@ -23,5 +23,13 @@ test("Studio removes direct text calls to Cloudflare and uses ANGUS relay",()=>{
  assert.match(js,/accept\(await window\.videoStudioPlanRequest\(messages\)\)/);
  assert.doesNotMatch(js,/@cf\/meta\/llama/);
  const html=fs.readFileSync(require.resolve("../index.html"),"utf8");
- assert.match(html,/studio-angus-text\.js\?v=2\.13/);assert.match(html,/id="board-angus-status"/);
+ assert.match(html,/studio-angus-text\.js\?v=2\.14/);assert.match(html,/id="board-angus-status"/);
+});
+
+test("Cloudflare is accepted only with the exact free model and policy",async()=>{
+ const {requestStudioText}=await import("../studio-angus-request.mjs");
+ const base={token:"test",system:"JSON",user:"Une histoire"};
+ const metadata={provider:"cloudflare",model:"@cf/meta/llama-3.3-70b-instruct-fp8-fast",billingPolicy:"free-only"};
+ assert.equal((await requestStudioText({...base,fetchImpl:async()=>Response.json({status:"success",text:"ok",metadata})})).provider,"cloudflare");
+ await assert.rejects(requestStudioText({...base,fetchImpl:async()=>Response.json({status:"success",text:"ok",metadata:{...metadata,model:"other"}})}),/non confirmée/);
 });
