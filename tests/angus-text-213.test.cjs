@@ -23,7 +23,7 @@ test("Studio removes direct text calls to Cloudflare and uses ANGUS relay",()=>{
  assert.match(js,/accept\(await window\.videoStudioPlanRequest\(messages\)\)/);
  assert.doesNotMatch(js,/@cf\/meta\/llama/);
  const html=fs.readFileSync(require.resolve("../index.html"),"utf8");
- assert.match(html,/studio-angus-text\.js\?v=2\.14/);assert.match(html,/id="board-angus-status"/);
+ assert.match(html,/studio-angus-text\.js\?v=2\.15/);assert.match(html,/id="board-angus-status"/);
 });
 
 test("Cloudflare is accepted only with the exact free model and policy",async()=>{

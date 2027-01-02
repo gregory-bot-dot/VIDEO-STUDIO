@@ -3,7 +3,7 @@
  if(!$("production-list"))return;
  let working=false,proposal=null,renderKey="",appearanceKey="",lastProject="";
  const topic=()=>projectSnapshot().topic;
- const snapshotKey=()=>JSON.stringify([projectId,topic(),scenes.map(s=>[s.id,P.basis(s,topic()),s.duration,s.imageKey,s.imageUrl,s.hasImage,s.clipKey,s.clipUrl,s.hasClip,s.voiceKey,s.hasVoice])]);
+ const snapshotKey=()=>JSON.stringify([projectId,topic(),$("production-count").value,$("production-duration").value,scenes.map(s=>[s.id,P.basis(s,topic()),s.duration,s.imageKey,s.imageUrl,s.hasImage,s.clipKey,s.clipUrl,s.hasClip,s.voiceKey,s.hasVoice])]);
  const blocked=()=>working||editorBusy()||window.videoAIWorking?.()||window.studioMediaWorking?.()||window.videoStudioMediaBlocked?.();
  const sourceNames={keep:"Clip existant",stock:"Vidéos libres",ai:"Clip IA",image:"Image animée"};
  const setStatus=m=>$("production-status").textContent=m;
@@ -27,7 +27,7 @@
   const disabled=!!blocked(),index=selectedIndex,ai=window.videoStudioMediaScene?.(),aiIndex=scenes.findIndex(s=>s.id===ai?.id);
   const key=JSON.stringify([projectId,topic(),statuses,scenes.map(s=>[s.id,s.title,s.duration,s.visual,s.hasImage,s.imageKey,s.imageUrl,s.hasClip,s.clipKey,s.clipUrl,s.hasVoice,s.voiceKey]),projectCaptions,projectSnapshot().format,index,aiIndex,isBlank,working,disabled,window.studioActiveStep,!!proposal]);
   if(!force&&renderKey===key)return;renderKey=key;
-  $("production-create").hidden=!empty;$("production-story").disabled=disabled||!isBlank;
+  $("production-create").hidden=!empty;$("production-count").disabled=disabled;$("production-duration").disabled=disabled;$("production-story").disabled=disabled||!isBlank;
   $("production-plan-controls").hidden=empty;$("production-validation").hidden=empty;
   $("production-prepare").disabled=disabled||!scenes.length;$("production-refine").disabled=disabled||!scenes.length||scenes.length>12;
   $("production-progress").max=Math.max(1,scenes.length);$("production-progress").value=count;
@@ -87,13 +87,15 @@
   finally{work(false);}
  }
  $("production-prepare").onclick=()=>void prepare(false);$("production-refine").onclick=()=>void prepare(true);
+ $("production-count").onchange=()=>{$("creative-plan-count").value=$("production-count").value;proposal=null;render(true);};
+ $("production-duration").onchange=()=>{proposal=null;render(true);};
  $("production-story").onclick=async()=>{
   if(blocked()||!P.canPropose(projectSnapshot()))return;
-  const key=snapshotKey(),target=P.durationChoice($("production-duration").value);work(true);setStatus("Préparation du scénario et du storyboard…");$("production-connect").hidden=true;
-  try{const suggested=P.parseStoryboard(await window.videoStudioPlanRequest(P.storyboardMessages([projectSnapshot().title,topic()].filter(Boolean).join(" — "),target,projectSnapshot().reference?.mode)),target);
+  const key=snapshotKey(),target=P.durationChoice($("production-duration").value),count=$("production-count").value;work(true);setStatus("ANGUS développe l’histoire en "+P.planCount(count,target)+" plans…");$("production-connect").hidden=true;
+  try{const suggested=P.parseStoryboard(await window.videoStudioPlanRequest(P.storyboardMessages([projectSnapshot().title,topic()].filter(Boolean).join(" — "),target,projectSnapshot().reference?.mode,count)),target,count);
    if(key!==snapshotKey())throw Error("Le sujet ou les scènes ont changé. Aucun projet modifié.");
-   proposal={key,scenes:suggested};setStatus("Storyboard proposé. Relis le texte et vérifie les faits avant de l’utiliser.");
-  }catch(e){setStatus("Proposition indisponible : "+e.message+" Le projet reste intact.");$("production-connect").hidden=!/connecte/i.test(e.message);}
+   proposal={key,scenes:suggested};setStatus(suggested.length+" plans prêts. Relis l’histoire, puis valide-la pour créer tes images ou vidéos.");
+  }catch(e){console.warn("Studio storyboard:",e.message);setStatus(/plan|storyboard|scène/i.test(e.message)&&!/^ANGUS/.test(e.message)?e.message+" Réessaie.":"ANGUS n’a pas pu développer l’histoire. Réessaie, ton projet est conservé.");$("production-connect").hidden=!/connecte/i.test(e.message);}
   finally{work(false);}
  };
  $("production-apply").onclick=async()=>{

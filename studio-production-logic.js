@@ -45,15 +45,20 @@
  function canPropose(p){return !!clean(p?.topic)&&p?.scenes?.length===1&&blankScene(p.scenes[0])&&!p.source;}
  const durationChoice=v=>[15,30,60,90].includes(Number(v))?Number(v):60;
  function sceneCount(target){return Math.max(3,Math.min(12,Math.round(durationChoice(target)/7)));}
- function storyboardMessages(topic,target,referenceMode){
-  const d=durationChoice(target),count=sceneCount(d);
-  return [{role:"system",content:"Tu prépares un storyboard vidéo vertical français. Retourne UNIQUEMENT un JSON valide avec une clé scenes, tableau de exactement "+count+" objets {title, narration, visual, camera, movement}. Titres courts, narration française adaptée à environ "+Math.round(d/count)+" secondes (environ "+Math.round(d/count*2.2)+" mots), description visuelle française concrète de 2 à 3 phrases : sujet précis, action, décor, lumière et composition, utilisable comme prompt d’image indépendant. Camera : cadrage ; movement : mouvement de caméra et action pour vidéo. Les scènes forment une histoire continue, avec une accroche, un développement et une conclusion. Garde des éléments récurrents cohérents et ne décris jamais une photo que tu n’as pas reçue. N'invente pas de chiffres, citations ou faits spécifiques non établis; signale les hypothèses, laisse les vérifications à l'utilisateur. Aucun média, URL, musique, instructions techniques ni markdown."},{role:"user",content:JSON.stringify({sujet:clean(topic,1000),duree_secondes:d,reference:referenceMode||null})}];
+ const planCount=(value,target)=>Number.isInteger(Number(value))&&Number(value)>=1&&Number(value)<=10?Number(value):sceneCount(target);
+ function storyboardMessages(topic,target,referenceMode,requestedCount){
+  const d=durationChoice(target),count=planCount(requestedCount,d);
+  return [{role:"system",content:"Tu prépares un storyboard vidéo vertical français. Retourne UNIQUEMENT un JSON valide avec une clé scenes, tableau de exactement "+count+" objets {title, narration, visual, camera, movement}. Titres courts, narration française adaptée à environ "+Math.round(d/count)+" secondes (environ "+Math.round(d/count*2.2)+" mots), description visuelle française concrète de 2 à 3 phrases : sujet précis, action, décor, lumière et composition, utilisable comme prompt d’image indépendant. Camera : cadrage ; movement : mouvement de caméra et action pour vidéo. Chaque objet représente UNE image ou UN plan vidéo différent (et non une variante du même prompt). Décris chaque moment avec un sujet, un geste ou événement, un lieu, une ambiance et un cadrage spécifiques. Si un personnage revient, répète ses traits distinctifs et les éléments de continuité dans chaque description. Les plans forment une histoire continue, avec une accroche, un développement et une conclusion, même si un seul plan est demandé. Garde des éléments récurrents cohérents et ne décris jamais une photo que tu n’as pas reçue. N'invente pas de chiffres, citations ou faits spécifiques non établis; signale les hypothèses, laisse les vérifications à l'utilisateur. Aucun média, URL, musique, instructions techniques ni markdown."},{role:"user",content:JSON.stringify({sujet:clean(topic,1000),duree_secondes:d,nombre_plans:count,reference:referenceMode||null})}];
  }
  function json(raw){return JSON.parse(String(raw??"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));}
- function parseStoryboard(raw,target){
-  const d=durationChoice(target),count=sceneCount(d),r=json(raw);
+ function parseStoryboard(raw,target,requestedCount){
+  const d=durationChoice(target),count=planCount(requestedCount,d),r=json(raw);
   if(!Array.isArray(r?.scenes)||r.scenes.length!==count)throw Error("Le storyboard proposé est incomplet. Aucun projet modifié.");
-  const parts=r.scenes.map(x=>{if(typeof x?.title!=="string"||typeof x?.narration!=="string"||typeof x?.visual!=="string")throw Error("Scène IA invalide.");const title=clean(x.title,80),narration=clean(x.narration,600),visual=clean(x.visual,500);if(!title||!narration||!visual)throw Error("Une scène proposée est vide.");return {title,narration,visual,subtitle:"",camera:clean(x.camera,180),movement:clean(x.movement,180)};});
+  const parts=r.scenes.map(x=>{if(typeof x?.title!=="string"||typeof x?.narration!=="string"||typeof x?.visual!=="string")throw Error("Scène IA invalide.");const title=clean(x.title,80),narration=clean(x.narration,600),visual=clean(x.visual,850);if(!title||!narration||!visual)throw Error("Une scène proposée est vide.");return {title,narration,visual,subtitle:"",camera:clean(x.camera,180),movement:clean(x.movement,180)};});
+  if(Number(requestedCount)>=1&&Number(requestedCount)<=10){
+   if(parts.some(p=>p.visual.length<25||!p.camera||!p.movement))throw Error("Chaque plan doit comporter une description visuelle, un cadrage et un mouvement.");
+   if(new Set(parts.map(p=>p.visual.toLowerCase())).size!==count||new Set(parts.map(p=>p.title.toLowerCase())).size!==count)throw Error("Les plans doivent être différents.");
+  }
   let used=0;return parts.map((p,i)=>{const duration=i===count-1?Math.round((d-used)*10)/10:Math.round(d/count*10)/10;used+=duration;return {...p,duration};});
  }
  function batchMessages(scenes,topic){
@@ -68,6 +73,6 @@
   if(!Number.isFinite(clipSeconds)||clipSeconds<=0||!Number.isFinite(sceneSeconds)||sceneSeconds-clipSeconds<.15||elapsedSeconds<clipSeconds)return null;
   return Math.max(0,Math.min(1,(elapsedSeconds-clipSeconds)/(sceneSeconds-clipSeconds)));
  }
- return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,storyboardMessages,parseStoryboard,batchMessages,parseBatch,tailProgress};
+ return {formats,format,transitionBetween,boundaryDuration,transitionOpacity,profiles,styles,captionSettings,captionDesign,voiceProfile,basis,reviewBasis,localPlan,currentPlan,planApproved,planToken,reviewed,canPropose,blankScene,durationChoice,sceneCount,planCount,storyboardMessages,parseStoryboard,batchMessages,parseBatch,tailProgress};
 });
 

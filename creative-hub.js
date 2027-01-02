@@ -20,7 +20,7 @@
    use.onclick=async()=>{if(blocked()){ideaStatus("Termine le traitement en cours.");return;}
     use.disabled=true;
     try{const p={...blankProject(),title:item.title,topic:(item.category?item.category+" : ":"")+item.description,autoTitle:false};
-     if(await changeProject(p,"Projet créé depuis l’atelier d’idées.")){root.goStudioStep?.("storyboard");$("creative-ideas").hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");ideaStatus("Idée sélectionnée.");const b=$("production-story");if(!b.disabled)b.click();}
+     if(await changeProject(p,"Projet créé depuis l’atelier d’idées.")){root.goStudioStep?.("storyboard");$("creative-ideas").hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");ideaStatus("Idée sélectionnée.");const b=$("production-story");$("production-count").value=$("creative-plan-count").value;if(!b.disabled)b.click();}
      else ideaStatus("Le projet n’a pas été créé. Vérifie le message de la bibliothèque.");
     }finally{use.disabled=false;}
    };
@@ -30,17 +30,18 @@
  $("creative-ideas-open").onclick=()=>{const p=$("creative-ideas");if(!p.hidden){p.hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");}else{showIdeas();if(!$("creative-ideas-list").children.length&&!ideaBusy)void $("creative-ai").onclick();}};
  $("creative-local").onclick=()=>{renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");ideaStatus("Suggestions locales, sans appel IA.");};
  $("creative-theme").onchange=()=>{};
+ $("creative-plan-count").onchange=()=>{$("production-count").value=$("creative-plan-count").value;};
  $("creative-ai").onclick=async()=>{
   if(ideaBusy||blocked())return;
   ideaBusy=true;$("creative-connect").hidden=true;$("creative-ai").disabled=$("creative-local").disabled=true;
   ideaStatus("Recherche de cinq idées variées…");
   try{const raw=await root.videoStudioPlanRequest(H.ideaMessages("mixed",recentIdeas));const rows=H.parseIdeas(raw,5);renderIdeas(rows);recentIdeas.push(...rows.map(x=>x.title));ideaStatus("Choisis une idée pour commencer.");}
-  catch(e){$("creative-connect").hidden=false;renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");ideaStatus("IA indisponible : "+e.message+" Voici cinq idées locales.");}
+  catch(e){$("creative-connect").hidden=!/connecte/i.test(e.message);renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");console.warn("Studio ideas:",e.message);ideaStatus("ANGUS n’a pas pu générer de nouvelles idées. Voici cinq idées de secours. Tu peux réessayer.");}
   finally{ideaBusy=false;$("creative-ai").disabled=$("creative-local").disabled=false;$("creative-ai").textContent="Générer d’autres propositions";}
  };
  $("creative-connect").onclick=()=>root.studioAngusText?.openConnection();
- $("creative-board").onclick=()=>{root.goStudioStep?.("storyboard");const b=$("production-story");if($("project-topic").value.trim()&&!b.disabled)b.click();};
- root.openStudioPlanImage=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("image");$("native-image-panel").open=true;$("native-image-prepare").click();};
+ $("creative-board").onclick=()=>{root.goStudioStep?.("storyboard");const b=$("production-story");$("production-count").value=$("creative-plan-count").value;if($("project-topic").value.trim()&&!b.disabled)b.click();};
+ root.openStudioPlanImage=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("image");$("native-image-panel").open=true;$("native-image-count").value="1";$("native-image-count").onchange?.();$("native-image-prepare").click();};
  root.openStudioPlanVideo=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};
  function currentScene(){return root.videoStudioMediaScene?.()||selectedCard();}
  function matched(){return H.matchTarget(flowTarget,projectId,currentScene()?.id);}
