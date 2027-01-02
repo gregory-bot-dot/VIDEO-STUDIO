@@ -3,12 +3,12 @@
  const H=factory();if(typeof module==="object"&&module.exports){module.exports=H;return;}
  const $=id=>document.getElementById(id);
  if(!$("creative-title"))return;
- let recentIdeas=[],ideaBusy=false,scenarioBusy=false,scenarioDraft=null,scenarioAnchor=null,flowBusy=false,flowTarget=null,reference=null,referenceUrl="",refBusy=false,refEpoch=0;
+ let recentIdeas=[],ideaBusy=false,scenarioBusy=false,scenarioDraft=null,scenarioAnchor=null,flowBusy=false,flowPreparing=false,flowEpoch=0,flowDecision=null,flowTarget=null,reference=null,referenceUrl="",refBusy=false,refEpoch=0;
  const referenceKey="video-studio.flow-reference.v1";
  const flowKey="video-studio.flow-draft.v1";
  const ideaStatus=t=>{$("creative-ideas-status").textContent=t;};
  const flowStatus=t=>{$("creative-flow-status").textContent=t;};
- const blocked=()=>editorBusy()||root.videoAIWorking?.()||root.studioMediaWorking?.()||root.videoStudioMediaBlocked?.()||root.studioStorylabWorking?.();
+ const blocked=()=>flowPreparing||editorBusy()||root.videoAIWorking?.()||root.studioMediaWorking?.()||root.videoStudioMediaBlocked?.()||root.studioStorylabWorking?.();
  function showIdeas(){const panel=$("creative-ideas");panel.hidden=false;$("creative-ideas-open").setAttribute("aria-expanded","true");}
  function renderIdeas(rows){
   const list=$("creative-ideas-list");list.replaceChildren();
@@ -97,7 +97,7 @@
  $("creative-scenario-continue").onclick=()=>{if(!blocked()&&projectSnapshot().scenario&&root.StudioProduction.canPropose(projectSnapshot()))startStoryboard();};
  $("project-topic").addEventListener("input",refreshScenarios);refreshScenarios();
  root.openStudioPlanImage=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("image");$("native-image-panel").open=true;$("native-image-count").value="1";$("native-image-count").onchange?.();$("native-image-prepare").click();};
- root.openStudioPlanVideo=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};
+ root.openStudioPlanVideo=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-shots").value="auto";$("creative-flow-seconds").value="8";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};
  function currentScene(){return root.videoStudioMediaScene?.()||selectedCard();}
  function matched(){return H.matchTarget(flowTarget,projectId,currentScene()?.id);}
  const refMatches=()=>H.matchTarget(reference?.target,projectId,currentScene()?.id);
@@ -179,31 +179,59 @@
  root.refreshCreativeFlowReference=updateReference;
  root.addEventListener("pageshow",()=>{updateReference();});
  void restoreReference();
- function saveFlowDraft(){if(!flowTarget)return;try{localStorage.setItem(flowKey,JSON.stringify({target:flowTarget,mode:$("creative-flow-mode").value,seconds:$("creative-flow-seconds").value,prompt:$("creative-flow-prompt").value.slice(0,2000),label:$("creative-flow-target").textContent.slice(0,300)}));}catch{}}
- function invalidate(){flowTarget=null;try{localStorage.removeItem(flowKey);}catch{}$("creative-flow-file").value="";$("creative-flow-file").disabled=true;$("creative-flow-import").disabled=true;$("creative-flow-target").textContent="Aucune scène préparée.";}
- $("creative-flow-mode").onchange=$("creative-flow-seconds").onchange=()=>{invalidate();$("creative-flow-prompt").value="";updateReference();flowStatus("Prépare à nouveau le prompt avec les nouveaux réglages.");};
- $("creative-flow-prepare").onclick=()=>{
+ const shotSetting=()=>["auto","1","2","4"].includes($("creative-flow-shots").value)?$("creative-flow-shots").value:"1";
+ function showFlowDecision(){const el=$("creative-flow-shot-decision");el.hidden=!flowDecision;el.textContent=flowDecision?flowDecision.count+" plan"+(flowDecision.count>1?"s":"")+" · "+flowDecision.reason:"";}
+ function saveFlowDraft(){if(!flowTarget)return;try{localStorage.setItem(flowKey,JSON.stringify({target:flowTarget,mode:$("creative-flow-mode").value,seconds:$("creative-flow-seconds").value,shots:shotSetting(),decision:flowDecision,prompt:$("creative-flow-prompt").value.slice(0,2000),label:$("creative-flow-target").textContent.slice(0,300)}));}catch{}}
+ function invalidate(){++flowEpoch;flowTarget=null;flowDecision=null;showFlowDecision();try{localStorage.removeItem(flowKey);}catch{}$("creative-flow-file").value="";$("creative-flow-file").disabled=true;$("creative-flow-import").disabled=true;$("creative-flow-target").textContent="Aucune scène préparée.";}
+ const changedFlow=()=>{invalidate();$("creative-flow-prompt").value="";updateReference();flowStatus("Prépare à nouveau le prompt avec les nouveaux réglages.");};
+ $("creative-flow-mode").onchange=changedFlow;
+ $("creative-flow-seconds").onchange=()=>{if($("creative-flow-seconds").value!=="8")$("creative-flow-shots").value="1";changedFlow();};
+ $("creative-flow-shots").onchange=()=>{if(shotSetting()!=="1")$("creative-flow-seconds").value="8";changedFlow();};
+ function flowSnapshot(){
+  const p=projectSnapshot(),s=currentScene();
+  return JSON.stringify([p.id,p.topic,p.title,p.format,p.scenario||null,s?.id,s?.title,s?.narration,s?.visual,s?.camera,s?.movement,s?.duration,$("creative-flow-mode").value,$("creative-flow-seconds").value,shotSetting(),refEpoch]);
+ }
+ function prepareControls(value){
+  flowPreparing=value;
+  for(const id of ["creative-flow-prepare","creative-flow-mode","creative-flow-seconds","creative-flow-shots","creative-flow-prompt","creative-flow-copy"])$(id).disabled=value;
+  if(value){$("creative-flow-file").disabled=true;$("creative-flow-import").disabled=true;}
+ }
+ $("creative-flow-prepare").onclick=async()=>{
   if(flowBusy||blocked()){flowStatus("Termine le traitement en cours.");return;}
   const s=currentScene(),p=projectSnapshot();
   if(!s){flowStatus("Sélectionne une scène.");return;}
+  const mode=$("creative-flow-mode").value,seconds=$("creative-flow-seconds").value,setting=shotSetting(),anchor=flowSnapshot(),epoch=++flowEpoch;
   try{
-   const mode=$("creative-flow-mode").value;if(mode==="image"&&!refMatches())throw Error("Choisis l’image de référence pour cette scène avant de préparer le prompt.");
-   const prompt=H.flowPrompt(s,p,mode,$("creative-flow-seconds").value,reference?.description);
-   flowTarget={projectId:p.id,sceneId:s.id};$("creative-flow-file").value="";$("creative-flow-file").disabled=false;$("creative-flow-import").disabled=true;
+   if(mode==="image"&&!refMatches())throw Error("Choisis l’image de référence pour cette scène avant de préparer le prompt.");
+   let prompt,decision=null;
+   if(setting==="1"){
+    prompt=H.flowPrompt(s,p,mode,seconds,reference?.description);
+    decision={count:1,reason:"Plan unique"};
+   }else{
+    if(seconds!=="8")throw Error("Le découpage multi-plans nécessite un clip de 8 secondes.");
+    prepareControls(true);flowStatus("ANGUS prépare le découpage du clip selon ton scénario…");
+    const result=H.parseFlowShots(await root.videoStudioPlanRequest(H.flowShotMessages(s,p,mode,setting,reference?.description)),setting);
+    if(epoch!==flowEpoch||anchor!==flowSnapshot())throw Error("La scène ou les réglages ont changé. Prépare le nouveau clip.");
+    prompt=H.timedFlowPrompt(s,p,mode,result.shots,reference?.description);
+    decision={count:result.shots.length,reason:(setting==="auto"?"ANGUS : ":"")+result.reason};
+   }
+   if(epoch!==flowEpoch||anchor!==flowSnapshot())throw Error("La scène ou les réglages ont changé. Prépare le nouveau clip.");
+   flowTarget={projectId:p.id,sceneId:s.id};flowDecision=decision;showFlowDecision();$("creative-flow-file").value="";$("creative-flow-file").disabled=false;$("creative-flow-import").disabled=true;
    $("creative-flow-prompt").value=prompt;$("creative-flow-target").textContent="Destination : "+(p.title||"Projet sans titre")+" · "+s.title;
    saveFlowDraft();flowStatus("Prompt prêt. Génère dans Flow puis télécharge le MP4 sur cet appareil.");
-  }catch(e){invalidate();flowStatus(e.message);}
+  }catch(e){if(epoch===flowEpoch){invalidate();$("creative-flow-prompt").value="";flowStatus(e.message+" Tu peux réessayer ou choisir Plan unique.");}}
+  finally{prepareControls(false);}
  };
  $("creative-flow-prompt").oninput=saveFlowDraft;
  try{const saved=JSON.parse(localStorage.getItem(flowKey)||"null");
   if(saved&&saved.target?.projectId===projectId&&scenes.some(s=>s.id===saved.target.sceneId)&&["text","image"].includes(saved.mode)&&["4","6","8"].includes(saved.seconds)&&typeof saved.prompt==="string"){
-   flowTarget=saved.target;$("creative-flow-mode").value=saved.mode;$("creative-flow-seconds").value=saved.seconds;$("creative-flow-prompt").value=saved.prompt.slice(0,2000);
+   flowTarget=saved.target;$("creative-flow-shots").value=["auto","1","2","4"].includes(saved.shots)?saved.shots:"1";flowDecision=saved.decision&&[1,2,4].includes(saved.decision.count)?{count:saved.decision.count,reason:String(saved.decision.reason||"").slice(0,200)}:null;showFlowDecision();$("creative-flow-mode").value=saved.mode;$("creative-flow-seconds").value=saved.seconds;$("creative-flow-prompt").value=saved.prompt.slice(0,2000);
    $("creative-flow-target").textContent=String(saved.label||"Scène préparée").slice(0,300);$("creative-flow-file").disabled=false;
    flowStatus("Prompt récupéré. Sélectionne la scène de destination avant l’import.");
   }
  }catch{}
  updateReference();
- $("creative-flow-copy").onclick=async()=>{const prompt=$("creative-flow-prompt").value.trim();if(!prompt||!matched()){flowStatus("Prépare le prompt pour la scène actuelle.");return;}
+ $("creative-flow-copy").onclick=async()=>{const prompt=$("creative-flow-prompt").value.trim();if(flowPreparing||!prompt||!matched()){flowStatus("Prépare le prompt pour la scène actuelle.");return;}
   try{await navigator.clipboard.writeText(prompt);flowStatus("Prompt copié.");}catch{$("creative-flow-prompt").focus();$("creative-flow-prompt").select();flowStatus("Sélectionne et copie le texte manuellement.");}
  };
  $("creative-flow-file").onchange=()=>{$("creative-flow-import").disabled=!$("creative-flow-file").files[0]||flowBusy;};
@@ -246,6 +274,28 @@
   const format=["9:16","16:9","1:1"].includes(p?.format)?p.format:"9:16";
   return ["Créer un clip vidéo de "+Number(seconds)+" secondes, format "+format+".",clean(p?.topic,250)?"Contexte du projet : "+clean(p.topic,250)+".":"", "Plan : "+visual+".",mode==="image"?"Utiliser l’image de référence fournie comme point de départ ; conserver le sujet, les proportions et la composition.":"Créer une seule prise continue à partir de la description.",clean(s?.camera,180)?"Caméra : "+clean(s.camera,180)+".":"Caméra fluide, mouvement cohérent avec l’action.",clean(s?.movement,180)?"Mouvement : "+clean(s.movement,180)+".":"", "Sans texte incrusté, logos, voix ni musique."].filter(Boolean).join(" ").slice(0,2000);
  }
+ function flowShotMessages(s,p,mode,setting="auto",referenceDescription=""){
+  if(!["auto","1","2","4"].includes(setting)||!["text","image"].includes(mode))throw Error("Réglages du clip invalides.");
+  const list=Array.isArray(p?.scenes)?p.scenes:[],index=list.findIndex(x=>x.id===s?.id);
+  const scene=x=>x?{title:clean(x.title,100),narration:clean(x.narration,300),visual:clean(x.visual,650),camera:clean(x.camera,160),movement:clean(x.movement,160)}:null;
+  const story=p?.scenario?{title:clean(p.scenario.title,90),synopsis:clean(p.scenario.synopsis,1200),approach:clean(p.scenario.approach,70),visualStyle:clean(p.scenario.visualStyle,300)}:null;
+  return [{role:"system",content:"Tu réalises UN clip de 8 secondes pour Google Flow (Veo), à l'intérieur d'une scène de storyboard déjà écrite. "+(setting==="auto"?"Choisis le meilleur découpage : 1 plan continu de 8 s pour une action fluide ou expressive ; 2 plans de 4 s pour une réaction/changement de cadrage ; 4 plans de 2 s pour une succession d'actions ou d'inserts rapides. Ne multiplie pas les coupes sans raison.":"Respecte exactement "+setting+" plans.")+" Respecte le scénario choisi, le sujet, l'action de la scène, son style et les scènes voisines. Les plans restent dans cette même scène, sans introduire les événements d’une autre scène. Garde le même personnage, animal ou objet reconnaissable et la continuité du décor. Si référence image, le premier plan commence sur cette image sans inventer son contenu. Chaque plan décrit concrètement le sujet et l'action, le cadrage et le mouvement caméra. Pas de musique, texte incrusté, logos ni voix. Réponds uniquement en JSON : {\"reason\":\"raison courte du choix\",\"shots\":[{\"visual\":\"description concrète\",\"camera\":\"cadrage\",\"movement\":\"mouvement\"}]}."},{role:"user",content:JSON.stringify({duree:8,mode,format:p?.format||"9:16",sujet:clean(p?.topic,1000),scenario:story,scene:scene(s),avant:scene(index>0?list[index-1]:null),apres:scene(index>=0?list[index+1]:null),reference:mode==="image"?clean(referenceDescription,300)||"Image fournie à Flow directement":null})}];
+ }
+ function parseFlowShots(raw,setting="auto"){
+  const obj=JSON.parse(String(raw??"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));
+  if(!Array.isArray(obj?.shots)||![1,2,4].includes(obj.shots.length)||(setting!=="auto"&&obj.shots.length!==Number(setting)))throw Error("ANGUS n’a pas proposé un découpage valide.");
+  const shots=obj.shots.map(x=>({visual:clean(x?.visual,235),camera:clean(x?.camera,75),movement:clean(x?.movement,75)}));
+  if(shots.some(x=>!x.visual||!x.camera||!x.movement)||new Set(shots.map(x=>[x.visual,x.camera,x.movement].join("|").toLowerCase())).size!==shots.length)throw Error("Les plans sont incomplets ou identiques.");
+  const reason=clean(obj.reason,180);if(!reason)throw Error("Le choix du découpage manque.");
+  return {reason,shots};
+ }
+ function timedFlowPrompt(s,p,mode,shots,referenceDescription=""){
+  if(![1,2,4].includes(shots?.length)||!["text","image"].includes(mode))throw Error("Découpage invalide.");
+  const format=["9:16","16:9","1:1"].includes(p?.format)?p.format:"9:16";
+  const step=8/shots.length,stamp=n=>"00:"+String(n).padStart(2,"0");
+  const lines=shots.map((x,i)=>"["+stamp(i*step)+"–"+stamp((i+1)*step)+"] "+clean(x.visual,235)+". Cadrage : "+clean(x.camera,75)+". Mouvement : "+clean(x.movement,75)+".");
+  return ["Générer un clip de 8 secondes au format "+format+". "+(shots.length===1?"Un plan continu.":"Coupes nettes aux moments indiqués, "+shots.length+" plans successifs."),mode==="image"?"Commencer avec l’image de référence fournie. Garder le sujet reconnaissable.":"Conserver le même sujet reconnaissable et le même univers.",...lines,"Sans texte, logos, voix ni musique."].join("\n");
+ }
  function scenarioMessages(idea,previous=[]){
   const text=String(idea||"").trim();if(!text)throw Error("Écris d’abord ton idée.");
   return [{role:"system",content:"À partir de l’idée fournie, propose exactement trois scénarios de vidéo en français, qui conservent le même sujet et les contraintes de l'auteur. Donne trois angles narratifs réellement différents, avec un début, un développement et une fin. Par exemple : documentaire immersif, récit à travers un personnage, narration cinématographique. Adapte les angles au sujet au lieu d'imposer un genre inadapté. Ne transforme pas une fiction en fait ni un documentaire en fiction sans le signaler. Ne fabrique aucune source ni affirmation chiffrée. Pour chaque version : titre court, approche claire, synopsis concret de 3 à 5 phrases, style visuel. Ne génère pas encore les plans, les images ou les vidéos. Réponds uniquement en JSON : [ {\"title\":\"titre\",\"approach\":\"approche\",\"synopsis\":\"histoire\",\"visualStyle\":\"direction visuelle\"} ]."},{role:"user",content:JSON.stringify({idee:text.slice(0,6000),eviter:previous.map(x=>x.title).slice(0,3)})}];
@@ -264,6 +314,6 @@
  function matchTarget(t,p,s){return !!(t&&typeof t.projectId==="string"&&typeof t.sceneId==="string"&&t.projectId===p&&t.sceneId===s);}
  function checkFile(f){if(!f||!Number.isFinite(f.size)||f.size<=0||f.size>25*1024*1024)throw Error("Fichier vide ou supérieur à 25 Mio.");if(f.type!=="video/mp4"&&!/\.mp4$/i.test(f.name||""))throw Error("Choisis un fichier MP4.");}
  function mp4Header(a){return !!(a&&a.length>=12&&a[4]===102&&a[5]===116&&a[6]===121&&a[7]===112);}
- return {localIdeas,ideaMessages,parseIdeas,scenarioMessages,parseScenarios,flowPrompt,matchTarget,checkFile,mp4Header,referenceFile,validRefKey,imageExtension};
+ return {localIdeas,ideaMessages,parseIdeas,scenarioMessages,parseScenarios,flowShotMessages,parseFlowShots,timedFlowPrompt,flowPrompt,matchTarget,checkFile,mp4Header,referenceFile,validRefKey,imageExtension};
 });
 

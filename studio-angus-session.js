@@ -2,7 +2,7 @@
  * The Firebase ID token stays in this document and is sent only to ANGUS. */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
-import { requestStudioText } from "./studio-angus-request.mjs?v=2.17";
+import { requestStudioText } from "./studio-angus-request.mjs?v=2.18";
 const firebaseConfig={
  apiKey:"AIzaSyCw9b8zJDMFIC417IpTF_8YYXUFo3Xlj58",
  authDomain:"angus-55e6d.firebaseapp.com",projectId:"angus-55e6d",storageBucket:"angus-55e6d.firebasestorage.app",messagingSenderId:"923670721604",appId:"1:923670721604:web:c2171502c347a86d6eb811"
