@@ -102,16 +102,10 @@ window.videoStudioMediaRequest=async(route,body)=>{
  const r=await fetch(API.replace(/\/video$/,"/studio")+"/"+route,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},body:JSON.stringify(body)});
  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(d.error||"HTTP "+r.status);error.httpStatus=r.status;error.code=d.code;throw error;}return r;
 };
-// Text-only suggestions use the existing confirmed Free Workers AI path, never a paid fallback.
+// Text creation goes through ANGUS and its verified zero-price AI Hub route.
 window.videoStudioPlanRequest=async messages=>{
- await initAuth();const user=authClient?.currentUser;if(!user)throw Error("Connecte ton compte AI Hub.");
- const response=await fetch(API.replace(/\/api\/v1\/video$/,"/"),{
-  method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},
-  body:JSON.stringify({provider:"cloudflare",model:"@cf/meta/llama-3.3-70b-instruct-fp8-fast",mode:"auto",stream:false,systemPrompt:messages[0].content,messages:[messages[1]]}),
-  signal:AbortSignal.timeout?.(25000)
- });
- if(!response.ok||response.headers.get("X-AI-HUB-Provider")!=="cloudflare"||response.headers.get("X-AI-HUB-Fallback")!=="false")throw Error("Fournisseur texte gratuit non confirmé.");
- const data=await response.json();return data?.choices?.[0]?.message?.content;
+ if(!window.studioAngusText)throw Error("Connexion ANGUS non chargée. Actualise Studio.");
+ return window.studioAngusText.complete(messages);
 };
 window.refreshVideoAIControls=sync;
 function showQuota(q){
@@ -175,7 +169,7 @@ function sync(){
  for(const id of ["ai-model","ai-image-source","ai-image","ai-prompt","ai-duration","ai-motion","ai-hf-token","ai-free"])$id(id).disabled=busy||!!p;
  $id("ai-hf-token").disabled=busy;$id("ai-free").disabled=busy;
  $id("ai-generate").disabled=busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||!!p||!connected||!protocolReady||quotaExhausted||!availableModels.has(model)||(wan&&!imageBlob);
- $id("ai-optimize").disabled=busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||!!p||!connected||!currentScene();
+ $id("ai-optimize").disabled=busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||!!p||!currentScene();
  $id("ai-optimize").textContent=optimizing?"Préparation en cours…":"Préparer la description avec l’IA";
  $id("ai-model-note").textContent=!["ltx","wan"].includes(model)?"Bêta : Space public, même quota GPU. Premier clip à valider."+(model==="ltx-distilled"?" Réservation GPU annoncée : 60 s.":model==="wan-fast"?" Réservation GPU annoncée : 60 à 75 s.":model==="ltx-optimized"?" Variante 384 × 672, réservation GPU estimée : 30 à 86 s.":"")+" Aucun basculement automatique.":"";
  durationNote();
@@ -310,23 +304,14 @@ async function generate(resume){
 }
 async function optimizePrompt(){
  const scene=currentScene(),user=authClient?.currentUser;
- if(!scene||!user||busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||getPending())return;
+ if(!scene||busy||optimizing||window.studioProductionWorking?.()||window.studioQualityWorking?.()||window.studioStorylabWorking?.()||window.studioMediaWorking?.()||getPending())return;
  const key=draftKey(),epoch=++promptEpoch,initial=$id("ai-prompt").value,model=$id("ai-model").value;
- const unchanged=()=>epoch===promptEpoch&&target?.projectId===projectId&&key===draftKey()&&authClient?.currentUser?.uid===user.uid&&$id("ai-prompt").value===initial;
+ const unchanged=()=>epoch===promptEpoch&&target?.projectId===projectId&&key===draftKey()&&authClient?.currentUser?.uid===user?.uid&&$id("ai-prompt").value===initial;
  optimizing=true;sync();$id("ai-prompt-status").textContent="Préparation de la description en français…";
  try{
    const messages=buildMessages({topic:projectSnapshot().topic,scene,prompt:initial,seconds:$id("ai-duration").value,movement:$id("ai-motion").value,model});
-   // This explicit provider can only run when AI Hub's Free confirmation flag is set.
-   // No automatic fallback or GPU generation; never transmit the image.
-   const response=await fetch(API.replace(/\/api\/v1\/video$/,"/"),{
-     method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+await user.getIdToken()},
-     body:JSON.stringify({provider:"cloudflare",model:"@cf/meta/llama-3.3-70b-instruct-fp8-fast",mode:"auto",stream:false,systemPrompt:messages[0].content,messages:[messages[1]]}),
-     signal:AbortSignal.timeout?.(25000)
-   });
-   if(!response.ok)throw Error("Le fournisseur texte gratuit est momentanément indisponible.");
-   const data=await response.json();
-   if(response.headers.get("X-AI-HUB-Provider")!=="cloudflare"||response.headers.get("X-AI-HUB-Fallback")!=="false")throw Error("Fournisseur gratuit non confirmé.");
-   const suggestion=accept(data?.choices?.[0]?.message?.content);
+   // Text only: no image, no GPU calculation, no direct provider fallback.
+   const suggestion=accept(await window.videoStudioPlanRequest(messages));
    if(unchanged()){$id("ai-prompt").value=suggestion;rememberDraft();$id("ai-prompt-status").textContent="Description proposée par l’IA gratuite. Relis-la ou modifie-la avant de générer.";}
  }catch(e){if(unchanged())$id("ai-prompt-status").textContent="Description précédente conservée. "+(e.name==="TimeoutError"?"Délai dépassé.":e.message)+" Tu peux continuer manuellement.";}
  finally{optimizing=false;sync();}
@@ -358,7 +343,7 @@ async function selectTarget(id,{force=false}={}){
  if(target?.projectId===projectId&&target?.id===scene.id&&target.title===scene.title&&!force){sync();if(!authClient||!protocolReady){try{await initAuth();await checkProtocol();void refreshQuota();}catch(e){status(e.message);}}return;}
  target={id:scene.id,title:scene.title,projectId};window.updateNativePlanPrompt?.(scene);++promptEpoch;
  const epoch=++openEpoch;completed=false;resetResult();clearImage();$id("ai-scene-title").textContent=scene.title;
- $id("ai-model").value=scene.imageUrl||scene.imageKey?"wan":"ltx";restoreDraft(scene);$id("ai-prompt-status").textContent="Une description modifiable, sans lancer de vidéo. Le texte de la scène est transmis à AI Hub.";$id("ai-image-source").value="scene";$id("ai-image").value="";status("Prêt.");sync();
+ $id("ai-model").value=scene.imageUrl||scene.imageKey?"wan":"ltx";restoreDraft(scene);$id("ai-prompt-status").textContent="Une description modifiable, sans lancer de vidéo. Le texte de la scène est transmis à ANGUS.";$id("ai-image-source").value="scene";$id("ai-image").value="";status("Prêt.");sync();
  try{if($id("ai-model").value==="ltx"&&await readSceneMedia(scene,"image")&&epoch===openEpoch&&$id("ai-model").value==="ltx"&&!drafts.has(draftKey())){$id("ai-model").value="wan";restoreDraft(scene);}}catch{}
  if(epoch!==openEpoch)return;sync();void chooseImage();
  try{

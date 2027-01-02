@@ -38,7 +38,7 @@
   catch(e){$("creative-connect").hidden=false;renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");ideaStatus("IA indisponible : "+e.message+" Voici cinq idées locales.");}
   finally{ideaBusy=false;$("creative-ai").disabled=$("creative-local").disabled=false;$("creative-ai").textContent="Générer d’autres propositions";}
  };
- $("creative-connect").onclick=()=>{root.goStudioStep?.("ai");root.showStudioGeneration?.("video");$("ai-auth-status").scrollIntoView?.({block:"center"});};
+ $("creative-connect").onclick=()=>root.studioAngusText?.openConnection();
  $("creative-board").onclick=()=>{root.goStudioStep?.("storyboard");const b=$("production-story");if($("project-topic").value.trim()&&!b.disabled)b.click();};
  root.openStudioPlanImage=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("image");$("native-image-panel").open=true;$("native-image-prepare").click();};
  root.openStudioPlanVideo=id=>{if(blocked())return;root.goStudioStep?.("ai",{sceneId:id});root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};

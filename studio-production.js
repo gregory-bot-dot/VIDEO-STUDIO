@@ -109,7 +109,7 @@
   finally{work(false);}
  };
  $("production-discard").onclick=()=>{if(working)return;proposal=null;setStatus("Proposition refusée. Le projet reste intact.");render(true);};
- $("production-connect").onclick=()=>{window.goStudioStep?.("ai");window.showStudioGeneration?.("video");$("ai-auth-status").scrollIntoView?.({block:"center"});};
+ $("production-connect").onclick=()=>window.studioAngusText?.openConnection();
  function goReview(i){window.goStudioStep?.("edit");void selectScene(i);}
  function nextReview(){
   if(blocked())return;const i=scenes.findIndex((s,j)=>j>selectedIndex&&!P.reviewed(s,topic(),projectCaptions,projectSnapshot().format));const first=i>=0?i:scenes.findIndex(s=>!P.reviewed(s,topic(),projectCaptions,projectSnapshot().format));if(first>=0)goReview(first);
