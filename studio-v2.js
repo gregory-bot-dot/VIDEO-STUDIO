@@ -4,15 +4,23 @@ const steps=[["project","Projet"],["storyboard","Storyboard"],["ai","Génératio
 const el=id=>document.getElementById(id);
 const buttons=[...document.querySelectorAll(".step-button")];
 const storageKey="video-studio.active-step.v2";
-let active="project",timelineSignature="",lastClock="",lastSelected=-1;
+let libraryPage="",active="project",timelineSignature="",lastClock="",lastSelected=-1;
 const seconds=n=>String(Math.floor(Math.max(0,n)/60))+":"+String(Math.floor(Math.max(0,n)%60)).padStart(2,"0");
-function go(step,{sceneId=null,scroll=true}={}){
+function libraryView(page=""){
+ libraryPage=page;window.studioLibraryPage=page;
+ el("creation-home").hidden=!!page;el("library-home").hidden=!page;
+ for(const panel of document.querySelectorAll("[data-library-page]"))panel.hidden=panel.dataset.libraryPage!==page;
+ for(const button of document.querySelectorAll("[data-library]"))button.setAttribute("aria-pressed",String(button.dataset.library===page));
+ document.querySelector(".step-actions").hidden=!!page||active==="project";
+ el("project-page-title").textContent=({projects:"Mes projets",trash:"Corbeille",import:"Importer",backup:"Sauvegardes"})[page]||"Ton projet";
+}
+function go(step,{sceneId=null,scroll=true,library=""}={}){
  const index=steps.findIndex(s=>s[0]===step);if(index<0||window.studioExportWorking?.())return;
- if(active===step&&window.studioActiveStep===step){if(step==="ai"&&sceneId)window.selectVideoAIScene?.(sceneId);return;}
+ libraryView(step==="project"?library:"");if(active===step&&window.studioActiveStep===step){if(step==="project"&&library)refreshProjectLibrary();if(step==="project"&&scroll)window.scrollTo({top:0,behavior:"instant"});if(step==="ai"&&sceneId)window.selectVideoAIScene?.(sceneId);return;}
  if(active==="project")disposeLibraryThumbs();
  if(active==="edit"){previewEpoch++;clearPreviewMedia();}
  if(active==="storyboard"){renderGeneration++;disposeThumbs();el("scene-list").replaceChildren();}
- active=step;window.studioActiveStep=step;
+ active=step;window.studioActiveStep=step;libraryView(step==="project"?library:"");
  for(const [id] of steps)el("step-"+id).hidden=id!==step;
  for(const [i,b] of buttons.entries()){if(i===index)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");b.dataset.passed=String(i<index);}
  el("workflow-progress-bar").style.width=((index+1)*20)+"%";
@@ -29,6 +37,18 @@ function go(step,{sceneId=null,scroll=true}={}){
  window.refreshVideoAIStatus?.();
 }
 window.goStudioStep=go;
+window.openStudioLibrary=page=>go("project",{library:page});
+for(const button of document.querySelectorAll("[data-library]"))button.onclick=()=>window.openStudioLibrary(button.dataset.library);
+el("library-return").onclick=()=>go("project");
+window.showStudioGeneration=mode=>{
+ const image=mode==="image";
+ el("image-tools").hidden=!image;el("video-tools").hidden=image;el("video-side").hidden=image;
+ for(const [id,on] of [["show-image",image],["show-video",!image]]){el(id).setAttribute("aria-pressed",String(on));el(id).classList.toggle("button-primary",on);el(id).classList.toggle("button-secondary",!on);}
+ document.getElementById("video-ai-dialog").classList.toggle("image-only",image);
+};
+el("show-image").onclick=()=>window.showStudioGeneration("image");
+el("show-video").onclick=()=>window.showStudioGeneration("video");
+window.showStudioGeneration("image");
 function countClips(){return scenes.filter(s=>s.hasClip||s.clipUrl).length;}
 function updateSummary(){
  window.refreshStockCredits?.();window.refreshStudioProduction?.();window.refreshStudioMontage?.();window.refreshStorylabImage?.();
@@ -65,12 +85,13 @@ window.onStudioPlayback=(passed,total)=>{if(active!=="edit")return;const clock=s
 buttons.forEach(b=>b.addEventListener("click",()=>go(b.dataset.step)));
 el("step-prev").onclick=()=>go(steps[Math.max(0,steps.findIndex(s=>s[0]===active)-1)][0]);
 el("step-next").onclick=()=>{const i=steps.findIndex(s=>s[0]===active);go(i<4?steps[i+1][0]:"edit")};
-el("review-montage").onclick=()=>go("edit");el("export-backup").onclick=()=>{go("project");document.querySelector(".backup-panel").open=true;el("backup-create").click();el("backup-status").scrollIntoView({block:"center"});};
-el("ai-global-open").onclick=()=>go("ai");
+el("review-montage").onclick=()=>go("edit");el("export-backup").onclick=()=>{window.openStudioLibrary("backup");document.querySelector(".backup-panel").open=true;el("backup-create").click();el("backup-status").scrollIntoView({block:"center"});};
+el("ai-global-open").onclick=()=>{go("ai");window.showStudioGeneration("video");};
 el("edit-selected").onclick=()=>openEditor(selectedIndex);
 for(const [id,delta] of [["move-previous",-1],["move-next",1]])el(id).onclick=async()=>{try{if(await moveSelectedScene(delta)){el("timeline-status").textContent="Scène déplacée et ordre enregistré.";renderTimeline();}}catch(e){el("timeline-status").textContent="Ordre inchangé : "+e.message;}};
 let initial="project";try{const saved=localStorage.getItem(storageKey);if(steps.some(s=>s[0]===saved))initial=saved;}catch{}
 if(readHandoffId())initial="project";
 // AI script loads next; defer restoration of its step until it is available.
-active="";window.studioActiveStep="";if(initial==="ai")setTimeout(()=>go(initial,{scroll:false}),0);else go(initial,{scroll:false});
+active="";window.studioActiveStep="";if(initial==="ai")setTimeout(()=>go(initial,{scroll:false}),0);else go(initial,{scroll:false,library:readHandoffId()?"import":""});
 })();
+

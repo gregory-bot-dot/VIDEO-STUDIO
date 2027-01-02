@@ -6,7 +6,7 @@
  const DIRECT="https://apihub.agnes-ai.com/v1/images/generations";
  const AUTH="https://gregory-bot-dot.github.io/mon-site/firebase-auth.js";
  const PAUSE="storylab_agnes_retry_at_v1",STUDIO_KEY="studio_creatif_agnes_key_v1";
- let busy=false,committing=false,loading=false,result=null,previewUrl="",memoryPause=0;
+ let gallery=[],galleryUrls=[],busy=false,committing=false,loading=false,result=null,previewUrl="",memoryPause=0;
  const status=t=>{$("native-image-status").textContent=t;};
  const user=()=>root.storylabAuth?.getCurrentUser?.()||null;
  const direct=()=>$("native-image-transport").value!=="worker";
@@ -25,15 +25,18 @@
   const connect=$("native-image-connect");connect.disabled=isDirect||loading||busy||committing||!!u;
   connect.textContent=u?"Google Storylab connecté":root.storylabAuth?"Se connecter avec Google":"Charger la connexion Google";
   $("native-image-generate").disabled=busy||committing||(isDirect?!key:!u)||!$("native-image-free").checked||!!cooldown;
-  for(const id of ["native-image-transport","native-image-key","native-image-mode","native-image-style","native-image-ratio","native-image-prompt","native-image-prepare","native-image-file","native-image-free"])$(id).disabled=busy||committing;
+  for(const id of ["native-image-count","native-image-transport","native-image-key","native-image-mode","native-image-style","native-image-ratio","native-image-prompt","native-image-prepare","native-image-file","native-image-free"])$(id).disabled=busy||committing;
   $("native-image-key-save").disabled=busy||committing||!H.validKey($("native-image-key").value.trim());
   $("native-image-key-forget").disabled=busy||committing||!localStudioKey();
   $("native-image-flow").disabled=busy||committing||!result?.blob;
   $("native-image-fetch").disabled=busy||committing;
   $("native-image-use").disabled=busy||committing||!result?.blob||!result?.target;
   if(cooldown&&!busy&&!committing&&!result)status(cooldown);
+  if(!busy&&!committing&&(isDirect?!key:!u))$("native-image-settings").open=true;
+  const count=H.imageCount($("native-image-count").value);$("native-image-generate").textContent=count===1?"Générer une image":"Générer "+count+" images";
+  if(document.createElement)for(const button of $("native-image-gallery").querySelectorAll?.("button")||[])button.disabled=busy||committing;
  }
- root.studioImageWorking=()=>committing;
+ root.studioImageWorking=()=>busy||committing;
  function syncCommit(v){committing=v;controls();root.refreshVideoAIControls?.();root.refreshStudioProduction?.();refresh();}
  function clear(){
   result=null;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl="";
@@ -42,6 +45,15 @@
   $("native-image-remote").removeAttribute("href");$("native-image-remote").hidden=true;
   $("native-image-fetch").hidden=true;$("native-image-output").hidden=true;refresh();
  }
+ function renderGallery(){
+  const host=$("native-image-gallery");if(!host?.replaceChildren||!document.createElement)return;
+  for(const url of galleryUrls)URL.revokeObjectURL(url);galleryUrls=[];host.replaceChildren();host.hidden=gallery.length<2;
+  gallery.forEach((record,index)=>{const b=document.createElement("button");b.type="button";b.className="image-choice";b.disabled=busy||committing;b.setAttribute("aria-label","Choisir image "+(index+1));b.setAttribute("aria-pressed",String(record===result));
+   if(record.blob){const url=URL.createObjectURL(record.blob);galleryUrls.push(url);const img=document.createElement("img");img.src=url;img.alt="";b.append(img);}
+   const label=document.createElement("span");label.textContent="Image "+(index+1);b.append(label);b.onclick=()=>{if(busy||committing)return;present(record);renderGallery();};host.append(b);
+  });
+ }
+ function clearGallery(){gallery=[];renderGallery();clear();}
  function capture(){
   if($("native-image-mode").value==="standalone")return {target:null,label:"Image indépendante"};
   const s=selected(),p=projectSnapshot();if(!s)throw Error("Sélectionne d'abord une scène.");
@@ -77,9 +89,10 @@
   finally{loading=false;refresh();}
  }
  $("native-image-connect").onclick=()=>void loadConnection();
- root.addEventListener("storylab-auth-state",()=>{if(result?.owner&&result.owner!==user()?.uid){clear();status("Le compte Storylab a changé. L’aperçu précédent a été retiré.");}refresh();});
+ root.addEventListener("storylab-auth-state",()=>{if((result?.owner&&result.owner!==user()?.uid)||gallery.some(r=>r.owner&&r.owner!==user()?.uid)){clearGallery();status("Le compte Storylab a changé. L’aperçu précédent a été retiré.");}refresh();});
  root.addEventListener("storage",e=>{if(e.key==="storylab_keys"||e.key===STUDIO_KEY)$("native-image-free").checked=false;if(e.key===PAUSE||e.key==="storylab_keys"||e.key===STUDIO_KEY)refresh();});
  $("native-image-free").onchange=refresh;
+ $("native-image-count").onchange=refresh;
  $("native-image-key").oninput=()=>{$("native-image-free").checked=false;refresh();};
  $("native-image-key-save").onclick=()=>{
   const key=$("native-image-key").value.trim();if(busy||committing||!H.validKey(key))return;
@@ -105,10 +118,13 @@
   let target,payload;
   try{target=capture();payload=H.payload($("native-image-prompt").value,$("native-image-style").value,$("native-image-ratio").value);}
   catch(e){return status(e.message);}
-  busy=true;refresh();status(isDirect?"Génération directe avec Agnes…":"Génération avec le serveur Storylab…");
+  const count=H.imageCount($("native-image-count").value);let completed=0;
+  busy=true;refresh();
   try{
    const token=isDirect?key:await u.getIdToken(true);
+   for(let i=0;i<count;i++){
    if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié.");
+   status("Génération "+(i+1)+" / "+count+" avec Agnes…");
    if(cooldownText())throw Error(cooldownText());
    if(!$("native-image-free").checked)throw Error("Forfait gratuit non confirmé.");
    const response=await fetch(isDirect?DIRECT:API,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify(payload),mode:"cors",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-store"});
@@ -125,14 +141,14 @@
    let data;try{data=JSON.parse(raw);}catch{throw Error("Réponse Agnes non exploitable.");}const item=data?.data?.[0];
    if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié : résultat non conservé.");
    if(item?.b64_json){
-    const blob=await readable(H.decode(item.b64_json));if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié.");present({...target,owner:u?.uid||null,description:payload.prompt,blob});
-    status("Image prête. Vérifie-la avant de l’associer ou de la télécharger.");
+    const blob=await readable(H.decode(item.b64_json));if(!isDirect&&user()?.uid!==u.uid)throw Error("Compte modifié.");const record={...target,owner:u?.uid||null,description:payload.prompt,blob};if(!completed)gallery=[];gallery.push(record);present(record);completed++;renderGallery();
    }else if(item?.url){
-    const url=H.safeURL(item.url);present({...target,owner:u?.uid||null,description:payload.prompt,url});
-    status("Agnes a fourni un lien. Récupère l’image sans nouvelle génération, ou ouvre-la pour la télécharger.");
+    const url=H.safeURL(item.url);const record={...target,owner:u?.uid||null,description:payload.prompt,url};if(!completed)gallery=[];gallery.push(record);present(record);completed++;renderGallery();
    }else throw Error("Aucune image exploitable dans la réponse.");
-  }catch(e){status("Génération non finalisée : "+e.message+" L’aperçu précédent reste disponible si présent.");}
-  finally{busy=false;refresh();}
+   }
+   status(completed+" / "+count+" image(s) prête(s). Choisis, télécharge ou associe une image.");
+  }catch(e){status(completed+" / "+count+" image(s) générée(s). "+e.message+" Aucun nouvel essai automatique. Les aperçus disponibles sont conservés.");}
+  finally{busy=false;refresh();renderGallery();}
  };
  $("native-image-fetch").onclick=async()=>{
   if(busy||committing||!result?.url)return;
@@ -142,7 +158,7 @@
    const r=await fetch(record.url,{credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",cache:"no-store"});
    if(!r.ok||Number(r.headers.get("Content-Length"))>H.MAX_BYTES)throw Error("Téléchargement indisponible ou trop volumineux.");
    const blob=await readable(await H.file(await r.blob()));if(result!==record||(record.owner&&user()?.uid!==record.owner))throw Error("Résultat modifié.");
-   present({...record,blob});status("Image récupérée.");
+   const recovered={...record,blob};gallery=gallery.map(r=>r===record?recovered:r);present(recovered);renderGallery();status("Image récupérée.");
   }catch{status("Récupération directe impossible. Ouvre le lien, télécharge l’image puis importe-la depuis Fichiers. Aucun nouvel essai IA.");}
   finally{busy=false;refresh();}
  };
@@ -150,7 +166,7 @@
   if(busy||committing)return;
   const file=$("native-image-file").files[0];$("native-image-file").value="";if(!file)return;
   let dest;try{dest=capture();}catch(e){return status(e.message);}
-  busy=true;refresh();try{const blob=await readable(await H.file(file));present({...dest,blob});status("Image locale prête, sans appel IA.");}
+  busy=true;refresh();try{const blob=await readable(await H.file(file));gallery=[];present({...dest,blob});renderGallery();status("Image locale prête, sans appel IA.");}
   catch(e){status("Image non importée : "+e.message);}finally{busy=false;refresh();}
  };
  $("native-image-use").onclick=async()=>{
@@ -181,6 +197,7 @@
  const RATIOS=["9:16","16:9","1:1"];
  const STYLES={realistic:"Rendu cinématographique réaliste, éclairage naturel.",documentary:"Style documentaire, éléments visuels précis et lisibles.",animation:"Illustration originale, animation stylisée, formes et couleurs cohérentes.",fantasy:"Univers fantastique original, ambiance immersive.",free:""};
  const clean=(v,n)=>typeof v==="string"?v.replace(/\s+/g," ").trim().slice(0,n):"";
+ function imageCount(v){const n=Number(v);return Number.isInteger(n)&&n>=1&&n<=10?n:1;}
  function ratio(v){return RATIOS.includes(v)?v:"9:16";}
  function scenePrompt(s,p){const visual=clean(s?.visual,950)||clean(s?.title,180);if(!visual||/^scène \d+$/i.test(visual))throw Error("Ajoute une description à la scène ou saisis un prompt libre.");return ["Sujet : "+visual,clean(p?.topic,220)?"Contexte : "+clean(p.topic,220):"",clean(s?.camera,150)?"Cadrage : "+clean(s.camera,150):""].filter(Boolean).join(". ").slice(0,1600);}
  function payload(prompt,style,format){const text=clean(prompt,1600);if(!text||!Object.hasOwn(STYLES,style)||!RATIOS.includes(format))throw Error("Description ou paramètres invalides.");return {model:"agnes-image-2.5-flash",prompt:[text,STYLES[style],"Sans texte incrusté ni logo."].filter(Boolean).join(" "),size:"1K",ratio:format,extra_body:{response_format:"b64_json"}};}
@@ -195,5 +212,6 @@
  async function file(blob){if(!(blob instanceof Blob)||!blob.size||blob.size>MAX_BYTES)throw Error("Fichier vide ou supérieur à 8 Mio.");const a=new Uint8Array(await blob.slice(0,12).arrayBuffer());return new Blob([blob],{type:mime(a)});}
  function safeURL(value){const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||!u.hostname.includes(".")||/^[\d.]+$/.test(u.hostname)||/\.(?:local|localhost|internal|test|invalid)$/i.test(u.hostname))throw Error("Lien image non autorisé.");return u.href;}
  function extension(t){return t==="image/jpeg"?"jpg":t==="image/webp"?"webp":"png";}
- return {MAX_BYTES,MAX_ENCODED,ratio,scenePrompt,payload,validTime,retrySeconds,retrySecondsFor,validKey,savedKey,sameTarget,mime,decode,file,safeURL,extension};
+ return {imageCount,MAX_BYTES,MAX_ENCODED,ratio,scenePrompt,payload,validTime,retrySeconds,retrySecondsFor,validKey,savedKey,sameTarget,mime,decode,file,safeURL,extension};
 });
+

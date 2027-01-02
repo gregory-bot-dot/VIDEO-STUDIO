@@ -101,7 +101,7 @@ function commitProjectPointer(next,previous){
 }
 function projectSnapshot(){return {id:projectId,title:$("project-title").value,topic:$("project-topic").value,autoTitle:titleAuto,scenes,source:projectSource,captions:projectCaptions,format:projectFormat,updatedAt:projectUpdatedAt};}
 function persist(){const next={...projectSnapshot(),updatedAt:new Date().toISOString()};writeLibrary(next,archivedProjects);window.resetStudioExport?.();$("save-state").textContent="Sauvegardé sur cet appareil";updateMeta();refreshProjectLibrary();}
-function projectMessage(message){$("project-list-status").textContent=message;}
+function projectMessage(message){$("project-list-status").textContent=message;const n=$("library-notice");if(n)n.textContent=message;}
 function projectChangeAllowed(){if(editorBusy()||window.videoAIWorking?.()||window.studioMediaWorking?.()){projectMessage("Termine le traitement en cours avant de changer de projet.");return false;}return true;}
 function recentProjects(projects){return [...projects].sort((a,b)=>(Date.parse(b.updatedAt)||0)-(Date.parse(a.updatedAt)||0));}
 function deriveTitle(topic){const clean=topic.trim().replace(/\s+/g," ");const first=clean.match(/^.+?[.!?](?=\s|$)/)?.[0]||clean;return first.length<=90?first:first.slice(0,87).trimEnd()+"…";}
@@ -112,7 +112,7 @@ function pumpLibraryThumbs(){while(libraryThumbRunning<2&&libraryThumbQueue.leng
 function queueLibraryThumb(job){return new Promise(resolve=>{libraryThumbQueue.push(async()=>{try{resolve(await job());}catch{resolve("");}});pumpLibraryThumbs();});}
 function projectThumbnail(p){
   const el=document.createElement("div");el.className="project-thumb";el.textContent=p.scenes.some(s=>s.hasClip||s.clipUrl)?"▶":"▧";el.setAttribute("aria-hidden","true");
-  if(window.studioActiveStep!=="project")return el;
+  if(window.studioActiveStep!=="project"||window.studioLibraryPage!=="projects")return el;
   const scene=p.scenes.find(s=>s.imageKey||s.imageUrl)||p.scenes[0];
   const key=scene&&(mediaKey(scene,"image")+"|"+(scene.imageUrl||""));
   if(!key)return el;
@@ -137,7 +137,7 @@ function refreshProjectLibrary(){
     const actions=document.createElement("div");actions.className="project-list-actions";
     function button(label,style,fn){const b=document.createElement("button");b.type="button";b.className="button "+style;b.textContent=label;b.setAttribute("aria-label",label+" "+title.textContent);b.addEventListener("click",()=>void fn(p.id));actions.append(b);}
     if(trash){button("Restaurer","button-secondary",restoreTrashedProject);button("Supprimer définitivement","button-danger",purgeTrashedProject);}
-    else{if(p.id!==projectId)button("Ouvrir","button-secondary",openSavedProject);button("Corbeille","button-danger",deleteSavedProject);}
+    else{if(p.id!==projectId)button("Ouvrir","button-secondary",async id=>{if(await openSavedProject(id))window.goStudioStep?.("project");});else button("Continuer","button-secondary",()=>window.goStudioStep?.("project"));button("Corbeille","button-danger",deleteSavedProject);}
     if(!trash)row.append(projectThumbnail(p));row.append(copy,actions);return row;
   }
   for(const p of projects)list.append(rowFor(p));
@@ -155,7 +155,7 @@ async function changeProject(next,notice){
   }catch(e){projectMessage("Changement impossible : "+e.message);return false;}
   finally{projectWorking=false;controls();}
 }
-function openSavedProject(id){const p=archivedProjects.find(p=>p.id===id);return p?changeProject(p,"Projet ouvert."):false;}
+async function openSavedProject(id){const p=archivedProjects.find(p=>p.id===id);return p?changeProject(p,"Projet ouvert."):false;}
 function newProject(){return changeProject(blankProject(),"Nouveau projet : saisis ton titre et ton sujet.");}
 function keysFor(p){return p.scenes.flatMap(s=>mediaKinds.map(k=>mediaKey(s,k)));}
 async function deleteSavedProject(id){
@@ -197,7 +197,7 @@ async function purgeTrashedProject(id){
   }catch(e){projectMessage("Suppression impossible ou incomplète : "+e.message);return false;}
   finally{projectWorking=false;controls();}
 }
-$("new-project").addEventListener("click",()=>void newProject());
+$("new-project").addEventListener("click",async()=>{if(await newProject())window.goStudioStep?.("project");});
 function updateMeta(){const total=Math.round(scenes.reduce((n,s)=>n+(Number(s.duration)||0),0)*1000)/1000;$("scene-count").textContent=scenes.length+" scène"+(scenes.length>1?"s":"");$("total-duration").textContent=total+" secondes";window.onStudioProjectChanged?.();}
 let thumbObserver=null;
 function disposeThumbs(){thumbObserver?.disconnect();thumbObserver=null;imageUrls.forEach(url=>{if(url.startsWith("blob:"))URL.revokeObjectURL(url)});imageUrls.clear();}
@@ -613,3 +613,4 @@ $("backup-file").addEventListener("change",async()=>{
 });
 
 loadProject();void renderScenes();initStorylabImport();
+

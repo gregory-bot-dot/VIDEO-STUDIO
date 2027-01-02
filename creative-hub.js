@@ -3,7 +3,7 @@
  const H=factory();if(typeof module==="object"&&module.exports){module.exports=H;return;}
  const $=id=>document.getElementById(id);
  if(!$("creative-title"))return;
- let ideaBusy=false,flowBusy=false,flowTarget=null,reference=null,referenceUrl="",refBusy=false,refEpoch=0;
+ let recentIdeas=[],ideaBusy=false,flowBusy=false,flowTarget=null,reference=null,referenceUrl="",refBusy=false,refEpoch=0;
  const referenceKey="video-studio.flow-reference.v1";
  const flowKey="video-studio.flow-draft.v1";
  const ideaStatus=t=>{$("creative-ideas-status").textContent=t;};
@@ -14,34 +14,34 @@
   const list=$("creative-ideas-list");list.replaceChildren();
   for(const item of rows){
    const card=document.createElement("article");card.className="creative-idea";
-   const title=document.createElement("strong");title.textContent=item.title;
+   const title=document.createElement("strong");title.textContent=(item.category?item.category+" · ":"")+item.title;
    const desc=document.createElement("p");desc.textContent=item.description;
-   const use=document.createElement("button");use.type="button";use.className="button button-secondary";use.textContent="Créer un nouveau projet";
+   const use=document.createElement("button");use.type="button";use.className="button button-secondary";use.textContent="Choisir cette idée";
    use.onclick=async()=>{if(blocked()){ideaStatus("Termine le traitement en cours.");return;}
     use.disabled=true;
-    try{const p={...blankProject(),title:item.title,topic:item.description,autoTitle:false};
-     if(await changeProject(p,"Projet créé depuis l’atelier d’idées.")){root.goStudioStep?.("storyboard");ideaStatus("Projet créé. Prépare son storyboard.");}
+    try{const p={...blankProject(),title:item.title,topic:(item.category?item.category+" : ":"")+item.description,autoTitle:false};
+     if(await changeProject(p,"Projet créé depuis l’atelier d’idées.")){root.goStudioStep?.("project");$("creative-ideas").hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");ideaStatus("Idée sélectionnée.");}
      else ideaStatus("Le projet n’a pas été créé. Vérifie le message de la bibliothèque.");
     }finally{use.disabled=false;}
    };
    card.append(title,desc,use);list.append(card);
   }
  }
- $("creative-ideas-open").onclick=()=>{const p=$("creative-ideas");if(!p.hidden){p.hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");}else{showIdeas();if(!$("creative-ideas-list").children.length){renderIdeas(H.localIdeas($("creative-theme").value));ideaStatus("Suggestions locales, sans appel IA.");}}};
- $("creative-local").onclick=()=>{renderIdeas(H.localIdeas($("creative-theme").value));ideaStatus("Suggestions locales, sans appel IA.");};
- $("creative-theme").onchange=()=>{if(!ideaBusy){renderIdeas(H.localIdeas($("creative-theme").value));ideaStatus("Suggestions locales, sans appel IA.");}};
+ $("creative-ideas-open").onclick=()=>{const p=$("creative-ideas");if(!p.hidden){p.hidden=true;$("creative-ideas-open").setAttribute("aria-expanded","false");}else{showIdeas();if(!$("creative-ideas-list").children.length&&!ideaBusy)void $("creative-ai").onclick();}};
+ $("creative-local").onclick=()=>{renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");ideaStatus("Suggestions locales, sans appel IA.");};
+ $("creative-theme").onchange=()=>{};
  $("creative-ai").onclick=async()=>{
   if(ideaBusy||blocked())return;
-  const theme=$("creative-theme").value;ideaBusy=true;
-  $("creative-ai").disabled=$("creative-local").disabled=$("creative-theme").disabled=true;
-  ideaStatus("Une demande texte à AI Hub…");
-  try{const raw=await root.videoStudioPlanRequest(H.ideaMessages(theme));renderIdeas(H.parseIdeas(raw));ideaStatus("Suggestions IA : pistes à vérifier avant toute production documentaire.");}
-  catch(e){renderIdeas(H.localIdeas(theme));ideaStatus("IA indisponible : "+e.message+" Suggestions locales disponibles, aucune relance automatique.");}
-  finally{ideaBusy=false;$("creative-ai").disabled=$("creative-local").disabled=$("creative-theme").disabled=false;}
+  ideaBusy=true;$("creative-connect").hidden=true;$("creative-ai").disabled=$("creative-local").disabled=true;
+  ideaStatus("Recherche de cinq idées variées…");
+  try{const raw=await root.videoStudioPlanRequest(H.ideaMessages("mixed",recentIdeas));const rows=H.parseIdeas(raw,5);renderIdeas(rows);recentIdeas.push(...rows.map(x=>x.title));ideaStatus("Choisis une idée pour commencer.");}
+  catch(e){$("creative-connect").hidden=false;renderIdeas(H.localIdeas("mixed",recentIdeas.length));recentIdeas.push("local");ideaStatus("IA indisponible : "+e.message+" Voici cinq idées locales.");}
+  finally{ideaBusy=false;$("creative-ai").disabled=$("creative-local").disabled=false;$("creative-ai").textContent="Générer d’autres propositions";}
  };
- $("creative-board").onclick=()=>root.goStudioStep?.("storyboard");
- $("creative-images").onclick=()=>{root.goStudioStep?.("ai");$("native-image-panel").open=true;$("native-image-panel").scrollIntoView?.({block:"start"});};
- $("creative-flow").onclick=()=>{root.goStudioStep?.("ai");$("creative-flow-panel").open=true;$("creative-flow-panel").scrollIntoView?.({block:"start"});};
+ $("creative-connect").onclick=()=>{root.goStudioStep?.("ai");root.showStudioGeneration?.("video");$("ai-auth-status").scrollIntoView?.({block:"center"});};
+ $("creative-board").onclick=()=>{root.goStudioStep?.("storyboard");const b=$("production-story");if($("project-topic").value.trim()&&!b.disabled)b.click();};
+ $("creative-images").onclick=()=>{root.goStudioStep?.("ai");root.showStudioGeneration?.("image");$("native-image-panel").open=true;if($("project-topic").value.trim()&&!$("native-image-prompt").disabled){$("native-image-prompt").value=$("project-topic").value.trim().slice(0,1600);} };
+ $("creative-flow").onclick=()=>{root.goStudioStep?.("ai");root.showStudioGeneration?.("video");$("creative-flow-panel").open=true;$("creative-flow-mode").value="text";$("creative-flow-mode").onchange();$("creative-flow-prepare").click();};
  function currentScene(){return root.videoStudioMediaScene?.()||selectedCard();}
  function matched(){return H.matchTarget(flowTarget,projectId,currentScene()?.id);}
  const refMatches=()=>H.matchTarget(reference?.target,projectId,currentScene()?.id);
@@ -114,7 +114,7 @@
  };
  root.useStudioImageInFlow=async item=>{
   if(refBusy||flowBusy||blocked())return;
-  $("creative-flow-mode").value="image";$("creative-flow-panel").open=true;updateReference();
+  root.showStudioGeneration?.("video");$("creative-flow-mode").value="image";$("creative-flow-panel").open=true;updateReference();
   await setReference(item);$("creative-flow-panel").scrollIntoView?.({block:"start"});
  };
  $("creative-flow-wan").onclick=()=>{if(!refMatches()||!reference?.blob)return refStatus("Choisis d’abord une image pour cette scène.");try{root.prepareStudioWanImage(reference.blob,reference.target);flowStatus("Image transmise à Wan. Vérifie le prompt, la connexion et le quota gratuit avant de générer.");}catch(e){flowStatus(e.message);}};
@@ -177,12 +177,14 @@
   fiction:[["La ville au-dessus des nuages","Inventer une cité suspendue et raconter la découverte d’un secret par un personnage."],["Le jardin qui change de saison chaque nuit","Imaginer un monde où chaque lever du soleil transforme les paysages."],["Le dernier phare des étoiles","Créer une histoire originale autour d’un gardien et d’un signal inconnu."]]
  };
  const clean=(v,max)=>typeof v==="string"?v.replace(/\s+/g," ").trim().slice(0,max):"";
- function localIdeas(theme){return (seed[theme]||seed.science).map(([title,description])=>({title,description}));}
- function ideaMessages(theme){return [{role:"system",content:"Propose exactement trois idées originales de vidéos courtes, concrètes et réalisables. Réponds uniquement en JSON : [{\"title\":\"titre (90 caractères max)\",\"description\":\"angle (400 caractères max)\"}]. Ne présente pas une hypothèse comme un fait. Pour le documentaire, ne donne pas de sources inventées ; indique les aspects à vérifier. Pour la fiction, annonce son caractère imaginaire. Réponds en français."},{role:"user",content:"Univers : "+(themes[theme]||themes.science)}];}
- function parseIdeas(raw){const rows=JSON.parse(String(raw??"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));if(!Array.isArray(rows)||rows.length!==3)throw Error("Réponse IA invalide.");return rows.map(r=>{const title=clean(r?.title,90),description=clean(r?.description,400);if(!title||!description)throw Error("Idée incomplète.");return {title,description};});}
+ function localIdeas(theme,offset=0){
+ if(theme==="mixed"){const groups=[["Documentaire",seed.science],["Histoire",seed.history],["Nature",seed.nature],["Animation",seed.fiction],["Fiction",[["La bibliothèque des rêves","Une bibliothécaire découvre que les livres contiennent les rêves oubliés des habitants."],["Le train des saisons","Un voyageur traverse quatre paysages en une seule journée."],["La lettre venue du futur","Un personnage reçoit un message énigmatique qui change son quotidien."]]]];return groups.map(([category,items])=>{const [title,description]=items[Math.abs(offset)%items.length];return {category,title,description};});}
+ return (seed[theme]||seed.science).map(([title,description])=>({title,description}));}
+ function ideaMessages(theme,previous=[]){if(theme==="mixed")return [{role:"system",content:'Propose exactement cinq idées de vidéos courtes, distinctes et concrètes, en français. Une de chaque genre : documentaire scientifique, histoire, nature, animation originale, fiction ou humour. Varie aussi les lieux, les époques et les sujets; évite les idées répétitives ou uniquement centrées sur une même région. Pour chaque idée, donne un titre bref et un contexte narratif de quelques lignes utilisable pour créer des images ou vidéos. Distingue faits à vérifier et fiction; ne fabrique pas de sources. Réponds uniquement en JSON : [{"category":"genre","title":"titre","description":"contexte"}].'},{role:"user",content:"Propose cinq idées nouvelles. Évite les titres déjà proposés : "+previous.slice(-30).join(" ; ")}];return [{role:"system",content:"Propose exactement trois idées originales de vidéos courtes, concrètes et réalisables. Réponds uniquement en JSON : [{\"title\":\"titre (90 caractères max)\",\"description\":\"angle (400 caractères max)\"}]. Ne présente pas une hypothèse comme un fait. Pour le documentaire, ne donne pas de sources inventées ; indique les aspects à vérifier. Pour la fiction, annonce son caractère imaginaire. Réponds en français."},{role:"user",content:"Univers : "+(themes[theme]||themes.science)}];}
+ function parseIdeas(raw,count=3){const rows=JSON.parse(String(raw??"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));if(!Array.isArray(rows)||rows.length!==count)throw Error("Réponse IA invalide.");return rows.map(r=>{const title=clean(r?.title,90),description=clean(r?.description,400);if(!title||!description)throw Error("Idée incomplète.");const category=clean(r?.category,45);return count===5?{title,description,category}: {title,description};});}
  function flowPrompt(s,p,mode,seconds,referenceDescription=""){
   let visual=clean(s?.visual,800)||clean(s?.title,180);
-  if(!visual||/^scène \d+$/i.test(visual)){if(mode==="image")visual=clean(referenceDescription,800)||"Animer naturellement le sujet et le décor visibles dans l’image fournie";else throw Error("Ajoute une description visuelle ou un titre précis à cette scène.");}
+  if(!visual||/^scène \d+$/i.test(visual)){if(mode==="image")visual=clean(referenceDescription,800)||"Animer naturellement le sujet et le décor visibles dans l’image fournie";else {visual=clean(p?.topic,800);if(!visual)throw Error("Ajoute une description visuelle ou un titre précis à cette scène.");}}
   if(!["text","image"].includes(mode)||![4,6,8].includes(Number(seconds)))throw Error("Réglages Flow invalides.");
   const format=["9:16","16:9","1:1"].includes(p?.format)?p.format:"9:16";
   return ["Créer un clip vidéo de "+Number(seconds)+" secondes, format "+format+".",clean(p?.topic,250)?"Contexte du projet : "+clean(p.topic,250)+".":"", "Plan : "+visual+".",mode==="image"?"Utiliser l’image de référence fournie comme point de départ ; conserver le sujet, les proportions et la composition.":"Créer une seule prise continue à partir de la description.",clean(s?.camera,180)?"Caméra : "+clean(s.camera,180)+".":"Caméra fluide, mouvement cohérent avec l’action.",clean(s?.movement,180)?"Mouvement : "+clean(s.movement,180)+".":"", "Sans texte incrusté, logos, voix ni musique."].filter(Boolean).join(" ").slice(0,2000);
@@ -195,3 +197,4 @@
  function mp4Header(a){return !!(a&&a.length>=12&&a[4]===102&&a[5]===116&&a[6]===121&&a[7]===112);}
  return {localIdeas,ideaMessages,parseIdeas,flowPrompt,matchTarget,checkFile,mp4Header,referenceFile,validRefKey,imageExtension};
 });
+

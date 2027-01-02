@@ -1,1 +1,15 @@
 .creative-hub .section-heading{margin-bottom:8px}.creative-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}.creative-tile{min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;gap:6px;min-height:84px;padding:13px;border:1px solid var(--line);border-radius:13px;background:var(--surface);color:var(--ink);font:inherit;text-decoration:none}.creative-tile:hover,.creative-tile:focus-visible{background:var(--soft);border-color:var(--primary)}.creative-tile strong{font-size:14px;line-height:1.2}.creative-tile span{font-size:12px;color:var(--muted);line-height:1.3}.creative-subpanel{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}.creative-ideas-list{display:grid;gap:8px;margin-top:12px}.creative-idea{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}.creative-idea p{font-size:13px;line-height:1.45;color:var(--muted)}.creative-flow .field-label{margin-top:12px}.creative-flow .media-actions{margin-top:8px}.creative-flow textarea{resize:vertical}@media(min-width:700px){.creative-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* Mobile creation workspace: management is a separate view. */
+.quick-actions,.generation-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.project-options{margin:14px 0}
+.project-options summary,#native-image-settings summary,#native-image-options summary{font-size:13px;font-weight:650;color:var(--muted);cursor:pointer;padding:8px 0}
+#library-return{margin-bottom:12px}
+.library-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;padding:5px max(5px,env(safe-area-inset-left)) calc(5px + env(safe-area-inset-bottom))}
+.library-nav button{background:transparent;border:0;border-radius:12px;min-height:55px;display:grid;justify-items:center;align-content:center;gap:3px;font-size:11px;font-weight:650;color:var(--muted);padding:4px 1px}
+.library-nav button span{font-size:22px;line-height:1;color:inherit}
+.library-nav button[aria-pressed="true"]{background:var(--soft);color:var(--primary)}
+.step-actions{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:12px 0}.step-actions[hidden]{display:none}
+.step-actions span{font-size:12px;color:var(--muted)}
+.ai-layout.image-only{grid-template-columns:minmax(0,1fr);max-width:680px;margin:auto}
+#library-home [hidden],#image-tools[hidden],#video-tools[hidden],#video-side[hidden]{display:none!important}
+#creative-ai{margin-top:0}

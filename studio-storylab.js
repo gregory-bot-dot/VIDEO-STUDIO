@@ -70,7 +70,7 @@
  }
  $("storylab-image-select").onchange=()=>void pick();
  $("storylab-image-cancel").onclick=()=>{if(!working){removeTarget();status("Import individuel annulé. Le dossier Storylab reste disponible.");}};
- $("storylab-image-existing").onclick=()=>{try{saveTarget(current());root.goStudioStep?.("project");void inspect();}catch(e){launchStatus(e.message);}};
+ $("storylab-image-existing").onclick=()=>{try{saveTarget(current());root.openStudioLibrary?.("import");void inspect();}catch(e){launchStatus(e.message);}};
  $("storylab-image-open").onclick=async()=>{
   if(busy())return;
   try{
@@ -123,3 +123,4 @@
  }
  return {request,target,canUse,image,prompt};
 });
+

@@ -379,9 +379,10 @@ window.prepareStudioWanImage=(blob,destination)=>{
  previewImage(blob);rememberDraft();sync();$id("ai-form").scrollIntoView?.({block:"start"});status("Référence chargée dans Wan. Vérifie le quota et lance la génération manuellement.");
 };
 window.selectVideoAIScene=function(id){if(busy||window.studioMediaWorking?.()){updateGlobal();return;}const pending=getPending();const choice=id||target?.id||pending?.sceneId||selectedCard()?.id;void selectTarget(choice);};
-window.openVideoAI=function(id){if(editorBusy())return;window.goStudioStep?.("ai",{sceneId:id});if(busy)status("Une génération est déjà en cours. Tu peux suivre son résultat ici.");};
+window.openVideoAI=function(id){if(editorBusy())return;window.goStudioStep?.("ai",{sceneId:id});window.showStudioGeneration?.("video");if(busy)status("Une génération est déjà en cours. Tu peux suivre son résultat ici.");};
 $id("ai-scene-select").onchange=()=>selectTarget($id("ai-scene-select").value);
 window.addEventListener("online",()=>{if(window.studioActiveStep==="ai"&&!busy)void refreshQuota();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){updateGlobal();if(window.studioActiveStep==="ai"&&!busy)sync();}});
 if(window.studioActiveStep==="ai")window.selectVideoAIScene();
 })();
+
